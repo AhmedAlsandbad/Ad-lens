@@ -314,3 +314,188 @@ def build_brand_voice(brand_name: str, sources: list[dict]) -> dict:
     ]
     profile["model"] = settings.anthropic_model
     return profile
+
+
+# --------------------------------------------------------------------------
+# Generation
+# --------------------------------------------------------------------------
+
+HOOKS_SCHEMA = _schema(
+    {
+        "hooks": {
+            "type": "array",
+            "items": _schema(
+                {
+                    "line": _string("The hook itself, ready to use as the first line of the ad."),
+                    "angle": _string("The angle in three or four words."),
+                    "why": _string("Why this should stop the scroll for this audience."),
+                }
+            ),
+            "description": "The hooks, strongest first.",
+        },
+        "language": _string("The language the hooks are written in: ar, en, or mixed."),
+        "notes": _string("Anything the writer should know before using these. May be empty."),
+    }
+)
+
+SCRIPT_SCHEMA = _schema(
+    {
+        "title": _string("A short internal name for this script."),
+        "hook": _string("The opening line, spoken and on screen."),
+        "duration_seconds": {
+            "type": "integer",
+            "enum": [15, 20, 30, 45, 60],
+            "description": "Target runtime.",
+        },
+        "scenes": {
+            "type": "array",
+            "items": _schema(
+                {
+                    "timecode": _string("e.g. 0:00–0:03"),
+                    "visual": _string("What the camera sees. Shootable on a phone."),
+                    "voiceover": _string("What is said, in the brand's voice."),
+                    "on_screen_text": _string("Text burned into the frame. May be empty."),
+                }
+            ),
+            "description": "The shots in order.",
+        },
+        "cta": _string("The closing ask, in the brand's own CTA style."),
+        "caption": _string("The post caption."),
+        "hashtags": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Hashtags without the # symbol.",
+        },
+        "language": _string("The language the script is written in: ar, en, or mixed."),
+    }
+)
+
+GENERATE_SYSTEM = """You are a direct-response copywriter for brands selling in Egypt, Saudi \
+Arabia and the UAE. You write in Egyptian and Gulf Arabic as well as English.
+
+You are given a brand's voice profile, derived from the brand's own published copy. Write as \
+that brand — matching its tone, its formality, its sentence rhythm, its way of asking for the \
+click. If the profile lists phrases the brand reuses, use them where they fit naturally.
+
+You may also be given a competitor ad and its analysis. Use it for the structural idea only — \
+the angle, the shape of the argument. Never copy its wording, its claims, or its offer.
+
+Rules:
+- Write in the brand's own language. If the brand writes in Arabic, write in Arabic; keep it in \
+Arabic script and never transliterate.
+- No invented statistics, prices, guarantees, medical claims or awards. If a number would \
+strengthen the copy, write a placeholder in square brackets for the marketer to fill in.
+- Concrete beats clever. Every line should be sayable out loud by a real person."""
+
+
+def _brand_block(brand: dict | None) -> str:
+    if not brand or not brand.get("extracted_voice"):
+        return (
+            "No brand voice profile has been captured yet. Write in a plain, concrete "
+            "direct-response voice and avoid anything that sounds like stock ad copy."
+        )
+    voice = brand["extracted_voice"]
+    lines = [f"Brand: {brand.get('brand_name') or 'unnamed'}", "Voice profile:"]
+    for key in (
+        "tone",
+        "language_pattern",
+        "formality",
+        "sentence_style",
+        "cta_style",
+        "audience_language",
+        "what_to_avoid",
+        "summary",
+    ):
+        if voice.get(key) not in (None, ""):
+            lines.append(f"- {key.replace('_', ' ')}: {voice[key]}")
+    phrases = voice.get("recurring_phrases") or []
+    if phrases:
+        lines.append("- phrases the brand reuses: " + " | ".join(phrases))
+    if brand.get("target_audience"):
+        lines.append(f"- audience: {brand['target_audience']}")
+    if brand.get("key_messages"):
+        lines.append(f"- key messages: {brand['key_messages']}")
+    return "\n".join(lines)
+
+
+PLATFORM_GUIDANCE = {
+    "instagram": (
+        "Platform: Instagram Reels. Slightly more polished, caption does real work, "
+        "the first frame has to hold on mute."
+    ),
+    "tiktok": (
+        "Platform: TikTok. Native and unpolished, spoken-first, the hook lands in the first "
+        "two seconds or not at all."
+    ),
+    "both": (
+        "Platform: one cut for both Instagram Reels and TikTok. Keep it native enough for "
+        "TikTok and clean enough for Reels."
+    ),
+}
+
+
+def _seed_block(source_ad: dict | None, source_analysis: dict | None) -> str:
+    if not source_ad:
+        return ""
+    lines = [
+        "",
+        "A competitor ad to learn the structure from — not to copy:",
+        f"Advertiser: {source_ad.get('page_name')}",
+        f"Days running: {source_ad.get('days_running')}",
+        f"Copy: {source_ad.get('body') or '(none)'}",
+    ]
+    if source_analysis:
+        for key in ("hook_type", "why_it_works", "emotional_trigger", "steal_this"):
+            if source_analysis.get(key):
+                lines.append(f"{key.replace('_', ' ')}: {source_analysis[key]}")
+    return "\n".join(lines)
+
+
+def generate_hooks(
+    brand: dict | None,
+    platform: str = "both",
+    topic: str = "",
+    count: int = 6,
+    source_ad: dict | None = None,
+    source_analysis: dict | None = None,
+) -> dict:
+    prompt = "\n".join(
+        [
+            _brand_block(brand),
+            "",
+            PLATFORM_GUIDANCE.get(platform, PLATFORM_GUIDANCE["both"]),
+            "",
+            f"Write {count} distinct opening hooks"
+            + (f" for: {topic}" if topic.strip() else " for this brand's core offer")
+            + ".",
+            "Each one should take a different angle — do not write six versions of one idea.",
+            _seed_block(source_ad, source_analysis),
+        ]
+    )
+    return call_model(system=GENERATE_SYSTEM, content=prompt, schema=HOOKS_SCHEMA, effort="medium")
+
+
+def generate_script(
+    brand: dict | None,
+    platform: str = "both",
+    hook: str = "",
+    topic: str = "",
+    duration: int = 30,
+    source_ad: dict | None = None,
+    source_analysis: dict | None = None,
+) -> dict:
+    prompt = "\n".join(
+        [
+            _brand_block(brand),
+            "",
+            PLATFORM_GUIDANCE.get(platform, PLATFORM_GUIDANCE["both"]),
+            "",
+            f"Write a {duration}-second video script"
+            + (f" about: {topic}" if topic.strip() else " for this brand's core offer")
+            + ".",
+            f"Open on this hook: {hook}" if hook.strip() else "Open on a hook of your own.",
+            "Break it into shots a small team could film on a phone this week.",
+            _seed_block(source_ad, source_analysis),
+        ]
+    )
+    return call_model(system=GENERATE_SYSTEM, content=prompt, schema=SCRIPT_SCHEMA, effort="medium")

@@ -111,30 +111,46 @@
     margin: 16mm;
   }
 
-  body {
-    background: #ffffff !important;
-    color: #000000 !important;
-  }
-
   .no-print {
     display: none !important;
   }
 
-  .print-block {
+  /* Every element carries an explicit dark-theme colour, so inheritance alone
+     leaves near-white text on a white page. Reset the lot, then hand the
+     muted roles their own grey back. */
+  *,
+  *::before,
+  *::after {
+    background: transparent !important;
+    box-shadow: none !important;
+    color: #111111 !important;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+
+  .label,
+  .chip,
+  .font-mono,
+  .text-text-secondary {
+    color: #555555 !important;
+  }
+
+  [class*="border"] {
+    border-color: #d4d4d4 !important;
+  }
+
+  .print-block,
+  article,
+  li {
     break-inside: avoid;
     page-break-inside: avoid;
   }
 
-  .card,
-  .print-surface {
-    background: #ffffff !important;
-    border-color: #d4d4d4 !important;
-    color: #000000 !important;
-  }
-
-  a[href]::after {
+  a[href^="http"]::after {
     content: " (" attr(href) ")";
     font-size: 10px;
-    color: #666666;
+    color: #666666 !important;
   }
 }
