@@ -1,0 +1,39 @@
+"""Ad search, save and analyse."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlmodel import Session
+
+from ..db import get_session
+from ..services.apify import DEPTH_CHOICES, ScraperError
+from ..services.search import run_search
+
+router = APIRouter(prefix="/api/ads", tags=["ads"])
+
+
+@router.get("/search")
+def search_ads(
+    q: str = Query("", description="Keyword. Arabic and English both work."),
+    country: str = Query("EG", min_length=2, max_length=3),
+    format: str = Query("all", pattern="^(all|video|image)$"),
+    sort: str = Query("relevance", pattern="^(relevance|longevity|recent)$"),
+    # The public Ad Library UI defaults to Active. Matching that default is what
+    # makes our counts agree with what the user sees in their own browser.
+    status: str = Query("active", pattern="^(active|all|inactive)$"),
+    limit: int = Query(50, ge=1, le=1000, description=f"Scrape depth. Offered: {DEPTH_CHOICES}"),
+    session: Session = Depends(get_session),
+) -> dict:
+    """Search the public Ad Library. Costs money — only ever on an explicit click."""
+    try:
+        return run_search(
+            session,
+            q=q,
+            country=country,
+            media=format,
+            sort=sort,
+            status=status,
+            limit=limit,
+        )
+    except ScraperError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
