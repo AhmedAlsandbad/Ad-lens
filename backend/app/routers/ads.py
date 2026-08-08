@@ -9,6 +9,7 @@ from ..db import get_session
 from ..services.analysis import AdNotFound, AIError, analyse
 from ..services.apify import DEPTH_CHOICES, ScraperError
 from ..services.search import run_search
+from ..services.swipe import AlreadySaved, hydrate, save_ad
 
 router = APIRouter(prefix="/api/ads", tags=["ads"])
 
@@ -38,6 +39,22 @@ def search_ads(
         )
     except ScraperError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/{ad_id}/save")
+def save_to_swipe(
+    ad_id: str,
+    tags: str = Query("", description="Comma-separated tags."),
+    session: Session = Depends(get_session),
+) -> dict:
+    """Add an ad to the swipe file, carrying over any analysis already paid for."""
+    try:
+        saved = save_ad(session, ad_id, tags=tags)
+    except AlreadySaved as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return hydrate(session, saved)
 
 
 @router.get("/{ad_id}/analyze")

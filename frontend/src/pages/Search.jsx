@@ -26,10 +26,26 @@ export default function Search() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  const [savedIds, setSavedIds] = useState(() => new Set());
   const [drawerAd, setDrawerAd] = useState(null);
   const [analysis, setAnalysis] = useState(null);
   const [analysing, setAnalysing] = useState(false);
   const [analysisError, setAnalysisError] = useState(null);
+
+  async function saveAd(ad) {
+    try {
+      await api.saveAd(ad.id, form.q ? [form.q.trim().toLowerCase()] : []);
+      setSavedIds((current) => new Set(current).add(ad.id));
+      toast("Saved to the swipe file", "success");
+    } catch (err) {
+      if (err.status === 409) {
+        setSavedIds((current) => new Set(current).add(ad.id));
+        toast("Already in the swipe file", "info");
+        return;
+      }
+      toast(err.message, "error");
+    }
+  }
 
   async function runAnalysis(ad, refresh = false) {
     setDrawerAd(ad);
@@ -137,6 +153,8 @@ export default function Search() {
                   key={ad.id}
                   ad={ad}
                   onAnalyze={(target) => runAnalysis(target)}
+                  onSave={saveAd}
+                  saved={savedIds.has(ad.id)}
                   busy={analysing && drawerAd?.id === ad.id}
                 />
               ))}
