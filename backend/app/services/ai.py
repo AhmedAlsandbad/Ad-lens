@@ -226,3 +226,91 @@ def analyze_ad(ad: dict, image_blocks: list[dict] | None = None) -> dict:
     analysis["days_running"] = ad.get("days_running")
     analysis["model"] = settings.anthropic_model
     return analysis
+
+
+# --------------------------------------------------------------------------
+# Brand voice
+# --------------------------------------------------------------------------
+
+VOICE_SCHEMA = _schema(
+    {
+        "tone": _string("How the brand sounds. Two or three concrete adjectives, then why."),
+        "language_pattern": _string(
+            "Which language(s) it writes in and how it mixes them, including dialect."
+        ),
+        "formality": {
+            "type": "integer",
+            "enum": list(range(1, 11)),
+            "description": "1 is street-casual, 10 is corporate-formal.",
+        },
+        "sentence_style": _string("Sentence length, rhythm, punctuation and emoji habits."),
+        "recurring_phrases": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Phrases the brand actually reuses, quoted verbatim in the "
+            "original script. Empty list if none recur.",
+        },
+        "cta_style": _string("How it asks for the click, quoting real examples."),
+        "audience_language": _string(
+            "The words the brand uses for its customer and their problem."
+        ),
+        "what_to_avoid": _string("What would sound wrong in this brand's mouth."),
+        "summary": _string("The voice in three sentences, usable as a brief for a copywriter."),
+        "aesthetic": _string("The visual and verbal mood, as far as the material shows it."),
+        "target_audience": _string("Who this brand is talking to."),
+        "key_messages": _string("The claims it keeps returning to."),
+    }
+)
+
+VOICE_SYSTEM = """You are a copy strategist who reverse-engineers brand voice from a brand's \
+own published words. You work across Egyptian and Gulf Arabic and English.
+
+You are given whatever material could be collected. Some sources may be missing because the \
+site blocked automated reading — that is normal, and you must work from what is present rather \
+than guessing at the rest.
+
+Rules:
+- Quote the brand's actual words. Keep Arabic in Arabic; never transliterate.
+- Describe the voice that is on the page, not the voice a brand in this category usually has.
+- If the material is too thin to judge something, say so in that field instead of inventing it.
+- Write your analysis in the language the brand itself writes in. If it writes in both, use the \
+one it uses most and quote examples in their original script."""
+
+
+def build_brand_voice(brand_name: str, sources: list[dict]) -> dict:
+    """Derive a voice profile from whatever sources were readable."""
+    usable = [s for s in sources if s.get("text", "").strip()]
+    if not usable:
+        raise AIError(
+            "None of the sources could be read. Paste some of the brand's own copy and try again."
+        )
+
+    parts = [f"Brand: {brand_name or 'unnamed'}", ""]
+    for source in sources:
+        label = source.get("source", "source")
+        if source.get("text", "").strip():
+            parts += [
+                f"--- {label} ({source.get('url') or source.get('title') or ''}) ---",
+                source["text"],
+                "",
+            ]
+        else:
+            parts += [f"--- {label}: not readable — {source.get('note') or 'no content'} ---", ""]
+
+    parts.append(
+        "Build the voice profile from the readable material above. "
+        f"{len(usable)} of {len(sources)} source(s) could be read."
+    )
+
+    profile = call_model(
+        system=VOICE_SYSTEM,
+        content="\n".join(parts),
+        schema=VOICE_SCHEMA,
+        effort="medium",
+    )
+    profile["sources_used"] = [s.get("source") for s in usable]
+    profile["sources_blocked"] = [
+        {"source": s.get("source"), "note": s.get("note")} for s in sources if s not in usable
+    ]
+    profile["model"] = settings.anthropic_model
+    return profile

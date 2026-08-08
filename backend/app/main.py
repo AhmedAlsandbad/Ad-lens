@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .config import settings
 from .db import init_db
-from .routers import ads, swipe
+from .routers import ads, brand, swipe
 
 
 @asynccontextmanager
@@ -37,6 +37,7 @@ app.add_middleware(
 
 app.include_router(ads.router)
 app.include_router(swipe.router)
+app.include_router(brand.router)
 
 
 @app.get("/health")
