@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import ErrorBoundary from "./ErrorBoundary";
 
 const NAV = [
   { to: "/", label: "Search", end: true },
@@ -8,6 +9,10 @@ const NAV = [
 ];
 
 export default function Layout() {
+  // Remount the boundary on navigation so a crash on one screen does not
+  // keep the next one from rendering.
+  const { pathname } = useLocation();
+
   return (
     <div className="flex min-h-full flex-col">
       <header className="no-print sticky top-0 z-30 border-b border-border bg-bg/95 backdrop-blur">
@@ -41,7 +46,9 @@ export default function Layout() {
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        <Outlet />
+        <ErrorBoundary key={pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
 
       <footer className="no-print border-t border-border">

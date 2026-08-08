@@ -1,0 +1,177 @@
+# Ad Lens
+
+Find competitor ads that have been running long enough to be paying for
+themselves, pull them apart, and write new copy in your own voice.
+
+The premise is simple: advertisers stop paying for ads that lose money. An ad
+still running after 90 days is very likely profitable. Ad longevity is a free,
+public proxy for ad performance — and it is the only signal this tool ranks on.
+
+Built for Egypt, Saudi Arabia and the UAE, where ad copy is frequently Arabic
+and often mixes Arabic and English in the same ad.
+
+Four screens: **Search · Swipe file · Brand DNA · Generate**.
+
+---
+
+## Quickstart
+
+```bash
+# 1. Credentials
+cp .env.example .env          # then fill in the two keys (both optional to start)
+
+# 2. Backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r backend/requirements.txt
+cd backend && uvicorn app.main:app --reload --port 8000
+
+# 3. Frontend (second terminal)
+cd frontend && npm install && npm run dev
+```
+
+Open <http://localhost:5173>.
+
+With no keys at all the app still runs: search falls back to a bundled offline
+sample and the AI screens tell you plainly that they need a key.
+
+| Variable | Where to get it | Needed for |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | <https://console.anthropic.com> | Analysis, Brand DNA, Generate |
+| `APIFY_TOKEN` | <https://console.apify.com> → Settings → API tokens | Live ad search |
+| `APIFY_ACTOR` | defaults to `curious_coder/facebook-ads-library-scraper` | Live ad search |
+| `ANTHROPIC_MODEL` | defaults to `claude-opus-5` | — |
+| `DATABASE_URL` | defaults to `sqlite:///./app.db` | — |
+
+`.env` is gitignored. Never commit real keys.
+
+---
+
+## What it costs
+
+| Action | Cost |
+|---|---|
+| Search, 50 ads | ≈ $0.04 |
+| Search, 1,000 ads | ≈ $0.75 |
+| Analyse one ad | a few cents |
+| Re-open an analysed ad | free — it's cached |
+
+Scrape depth is always an explicit choice, and **no search ever runs on page
+load**. Nothing is spent without a click.
+
+---
+
+## Why a scraper and not Meta's API
+
+Meta's official Graph API `ads_archive` endpoint only returns non-political ads
+that reached the EU. For ordinary commercial ads in Egypt, Saudi Arabia or the
+UAE it returns nothing at all. That is documented Meta behaviour, not a bug to
+work around, so this tool reads the public Ad Library website through an Apify
+actor instead.
+
+Two consequences worth knowing:
+
+- **The actor takes search URLs, not ad ids.** There is no fetch-one-ad-by-id
+  endpoint, so every ad a search returns is persisted immediately (`scraped_ad`).
+  Without that, Save and Analyse would 404 on every live result.
+- **Creative URLs are signed and expire.** They are stored and reused
+  byte-for-byte; editing any signature parameter turns the image into a 403.
+  An older saved ad can lose its images. The copy, tags and analysis remain.
+
+---
+
+## Design notes worth keeping
+
+- **Ranked, never filtered.** A search for `perfume` in Egypt returns ads
+  written entirely in Arabic (عطور) that contain no Latin characters. Dropping
+  results that "don't match the query" would delete the most relevant local ads,
+  so relevance only ever decides the order.
+- **Active is the default status**, matching the Ad Library's own default, so
+  counts agree with what you see in your own browser.
+- **Analysis reads the creative.** Claude cannot fetch a Facebook CDN image by
+  URL — its fetcher honours robots.txt and the CDN disallows it — so the backend
+  downloads the bytes and sends base64. The UI reports how many images actually
+  reached the model, not how many were offered.
+- **Arabic stays Arabic.** Never transliterated, never translated. Analysis of
+  an Arabic ad comes back in Arabic. Text direction is set per line, not per
+  block, because bilingual ads are the norm.
+- **Blocked sources degrade.** Brand DNA has three inputs; a site behind
+  Cloudflare answering `429` is a gap in the evidence, not a fatal error. It
+  fails only when nothing at all is readable.
+
+## What this tool cannot see
+
+- **Spend, revenue and ROAS are not public.** They are never estimated here. A
+  guess dressed as a number is worse than no number.
+- **Longevity is a proxy, not proof.** A brand can run a losing ad out of
+  stubbornness or brand budget.
+- **Results are a sample** of the archive at the depth you chose.
+- **The 50,000+ figure is a sentinel**, not a count. It is rendered as
+  "50,000+", never as a precise number.
+
+---
+
+## Conduct
+
+This reads Meta's public Ad Library — data Meta publishes deliberately for
+transparency. It stays that way: robots.txt is respected, `Retry-After` is
+honoured, no attempt is made to defeat bot protection, and scraped creative is
+never presented as your own.
+
+---
+
+## Development
+
+```bash
+cd backend && ruff check . && pytest      # offline and free: conftest blanks both keys
+cd frontend && npm run build
+python backend/scripts/make_sample_ads.py # regenerate the offline snapshot
+```
+
+The test suite blanks `APIFY_TOKEN` and `ANTHROPIC_API_KEY` in `conftest.py` on
+purpose. A suite that hits the paid scraper and the paid model API on every run
+costs money and takes a minute — and is therefore a suite nobody runs.
+
+### Layout
+
+```
+backend/
+  app/
+    models.py            five tables; scraped_ad and ad_analysis_cache are load-bearing
+    services/
+      apify.py           search-URL builder + scraper client
+      dates.py           epoch/ISO parsing — the first value that parses wins
+      relevance.py       rank, never drop
+      normalize.py       raw scraper item → flat ad
+      media.py           creative → base64 image blocks
+      ai.py              every Anthropic call
+      brand_scrape.py    website/Instagram/document readers that degrade
+    routers/             ads · swipe · brand · generate
+  scripts/make_sample_ads.py
+frontend/src/
+  components/            AdCard, AnalysisDrawer, BiText (per-line direction), …
+  pages/                 Search · Swipe · Brand · Generate
+```
+
+### API
+
+```
+GET    /health
+GET    /api/ads/search       ?q &country &format &sort &status &limit
+POST   /api/ads/{id}/save    ?tags
+GET    /api/ads/{id}/analyze ?refresh
+GET    /api/swipe/           ?tag &sort
+GET    /api/swipe/tags
+PATCH  /api/swipe/{id}/tags
+PATCH  /api/swipe/{id}/notes
+DELETE /api/swipe/{id}
+GET    /api/brand/
+POST   /api/brand/extract/website | /instagram | /document
+POST   /api/brand/build
+PUT    /api/brand/
+POST   /api/generate/hooks | /script
+GET    /api/generate/scripts | /scripts/{id}
+```
+
+Export is browser print-to-PDF against a print stylesheet: the browser already
+shapes and right-aligns Arabic correctly, which a server-side PDF writer would
+have to reimplement with font embedding and bidi handling.
