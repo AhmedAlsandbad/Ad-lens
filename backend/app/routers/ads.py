@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 
 from ..db import get_session
+from ..services.analysis import AdNotFound, AIError, analyse
 from ..services.apify import DEPTH_CHOICES, ScraperError
 from ..services.search import run_search
 
@@ -36,4 +37,19 @@ def search_ads(
             limit=limit,
         )
     except ScraperError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/{ad_id}/analyze")
+def analyze_ad(
+    ad_id: str,
+    refresh: bool = Query(False, description="Ignore the cached analysis and pay for a new one."),
+    session: Session = Depends(get_session),
+) -> dict:
+    """Structured critique of one ad. Cached, so repeats are free."""
+    try:
+        return analyse(session, ad_id, refresh=refresh)
+    except AdNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except AIError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

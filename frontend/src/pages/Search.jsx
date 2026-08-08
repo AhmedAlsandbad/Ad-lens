@@ -1,5 +1,6 @@
 import { useState } from "react";
 import AdCard from "../components/AdCard";
+import AnalysisDrawer from "../components/AnalysisDrawer";
 import EmptyState from "../components/EmptyState";
 import SearchControls, { costOf } from "../components/SearchControls";
 import SearchProgress from "../components/SearchProgress";
@@ -24,6 +25,27 @@ export default function Search() {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  const [drawerAd, setDrawerAd] = useState(null);
+  const [analysis, setAnalysis] = useState(null);
+  const [analysing, setAnalysing] = useState(false);
+  const [analysisError, setAnalysisError] = useState(null);
+
+  async function runAnalysis(ad, refresh = false) {
+    setDrawerAd(ad);
+    setAnalysing(true);
+    setAnalysisError(null);
+    if (refresh) setAnalysis(null);
+    try {
+      const data = await api.analyzeAd(ad.id, refresh);
+      setAnalysis(data);
+    } catch (err) {
+      setAnalysisError(err.message);
+      toast(err.message, "error");
+    } finally {
+      setAnalysing(false);
+    }
+  }
 
   // There is deliberately no useEffect running a search on mount. Every search
   // is a paid scrape, and an effect here would spend money on every page load
@@ -111,12 +133,31 @@ export default function Search() {
           ) : (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {result.ads.map((ad) => (
-                <AdCard key={ad.id} ad={ad} />
+                <AdCard
+                  key={ad.id}
+                  ad={ad}
+                  onAnalyze={(target) => runAnalysis(target)}
+                  busy={analysing && drawerAd?.id === ad.id}
+                />
               ))}
             </div>
           )}
         </>
       )}
+
+      <AnalysisDrawer
+        open={Boolean(drawerAd)}
+        ad={drawerAd}
+        result={analysis}
+        loading={analysing}
+        error={analysisError}
+        onClose={() => {
+          setDrawerAd(null);
+          setAnalysis(null);
+          setAnalysisError(null);
+        }}
+        onRefresh={() => drawerAd && runAnalysis(drawerAd, true)}
+      />
     </div>
   );
 }

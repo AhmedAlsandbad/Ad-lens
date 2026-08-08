@@ -1,0 +1,228 @@
+"""Anthropic calls: ad analysis, brand voice extraction, copy generation.
+
+Everything here is optional at runtime. With no ANTHROPIC_API_KEY the
+functions raise AIError immediately rather than half-working, and the tests
+never reach the network.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import anthropic
+
+from ..config import settings
+
+MAX_TOKENS = 8000
+
+# Arabic block, plus the Arabic supplement and extended ranges.
+_ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-ﷻﹰ-ﻼ]")
+
+
+class AIError(RuntimeError):
+    """The model could not be reached, or answered with something unusable."""
+
+
+def _client() -> anthropic.Anthropic:
+    if not settings.has_ai:
+        raise AIError("ANTHROPIC_API_KEY is not set — add it to .env to use AI features.")
+    return anthropic.Anthropic(api_key=settings.anthropic_api_key)
+
+
+def arabic_ratio(text: str | None) -> float:
+    """Share of letters that are Arabic. Used to pick the analysis language."""
+    if not text:
+        return 0.0
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters:
+        return 0.0
+    return sum(1 for ch in letters if _ARABIC.match(ch)) / len(letters)
+
+
+def is_arabic(text: str | None, threshold: float = 0.35) -> bool:
+    return arabic_ratio(text) >= threshold
+
+
+def _schema(properties: dict[str, object]) -> dict:
+    """Structured-output schemas must close off additionalProperties."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+def _string(description: str) -> dict:
+    return {"type": "string", "description": description}
+
+
+def call_model(
+    *,
+    system: str,
+    content: list[dict] | str,
+    schema: dict,
+    max_tokens: int = MAX_TOKENS,
+    effort: str = "medium",
+) -> dict:
+    """One structured call. Returns the parsed object.
+
+    Structured outputs replace the old trick of prefilling an assistant turn
+    with an opening brace — prefill is rejected on current models, and a
+    schema is a stronger guarantee than a hint anyway.
+    """
+    client = _client()
+    try:
+        response = client.messages.create(
+            model=settings.anthropic_model,
+            max_tokens=max_tokens,
+            system=system,
+            messages=[
+                {
+                    "role": "user",
+                    "content": content
+                    if isinstance(content, list)
+                    else [{"type": "text", "text": content}],
+                }
+            ],
+            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+        )
+    except anthropic.APIStatusError as exc:
+        raise AIError(f"Anthropic returned {exc.status_code}: {exc.message}") from exc
+    except anthropic.APIConnectionError as exc:
+        raise AIError("Could not reach the Anthropic API.") from exc
+
+    if response.stop_reason == "refusal":
+        raise AIError("The model declined to analyse this content.")
+
+    text = next((block.text for block in response.content if block.type == "text"), "")
+    if not text.strip():
+        raise AIError("The model returned an empty response.")
+
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise AIError("The model returned malformed JSON.") from exc
+
+
+# --------------------------------------------------------------------------
+# Ad analysis
+# --------------------------------------------------------------------------
+
+ANALYSIS_SCHEMA = _schema(
+    {
+        "hook_type": _string("The category of opening move: question, claim, offer, story, …"),
+        "hook_line": _string("The opening line copied verbatim from the ad. Never translated."),
+        "hook_score": {
+            "type": "integer",
+            "enum": list(range(1, 11)),
+            "description": "How strong the hook is, 1 to 10.",
+        },
+        "why_it_works": _string("What this ad is doing well, in specifics, not adjectives."),
+        "cta_type": _string("The kind of action requested: purchase, message, sign-up, …"),
+        "cta_text": _string("The call to action as written in the ad."),
+        "audience_type": _string("Who this is aimed at, inferred from copy and creative."),
+        "emotional_trigger": _string("The feeling the ad is reaching for."),
+        "ad_objective": _string("What the advertiser is buying: sales, leads, awareness, …"),
+        "longevity_insight": _string(
+            "What the days-running figure implies. Must state the number of days explicitly."
+        ),
+        "arabic_notes": _string(
+            "Notes on the Arabic: dialect, register, code-switching. Empty string if none."
+        ),
+        "weakness": _string("The weakest part of the ad and why."),
+        "steal_this": _string("The one transferable idea worth reusing."),
+    }
+)
+
+ANALYSIS_SYSTEM = """You are a direct-response strategist who reads competitor ads for a living. \
+You work in Egypt, Saudi Arabia and the UAE, and you are fluent in Egyptian and Gulf Arabic \
+as well as English.
+
+The ads you are given come from Meta's public Ad Library. Alongside each one you are told how \
+many days it has been running. That figure matters: advertisers stop paying for ads that lose \
+money, so an ad still live after months is very likely profitable. It is a proxy, not proof — \
+say so if the number is small.
+
+Rules:
+- Quote the ad's own words verbatim. Never transliterate Arabic into Latin letters, and never \
+translate quoted copy.
+- Be specific. "Strong emotional hook" is worthless; name the emotion and the line that carries it.
+- If you cannot tell something from the material, say so plainly rather than inventing it.
+- You can see spend and revenue nowhere. Do not estimate them.
+- longevity_insight must reference the days-running figure explicitly."""
+
+
+def _language_instruction(ad: dict) -> str:
+    body = f"{ad.get('body') or ''}\n{ad.get('title') or ''}"
+    if is_arabic(body):
+        return (
+            "The ad is written in Arabic, so write every field of your analysis in Arabic. "
+            "Keep product names and Latin-script brand names as they appear."
+        )
+    if arabic_ratio(body) > 0.1:
+        return (
+            "The ad mixes Arabic and English. Write your analysis in whichever language "
+            "dominates the ad copy, and quote each line in its original script."
+        )
+    return "The ad is written in English, so write your analysis in English."
+
+
+def build_analysis_prompt(ad: dict, images_attached: int) -> str:
+    days = ad.get("days_running")
+    lines = [
+        _language_instruction(ad),
+        "",
+        "Here is the ad.",
+        f"Advertiser: {ad.get('page_name') or 'unknown'}",
+        f"Countries: {', '.join(ad.get('countries') or []) or 'unknown'}",
+        f"Days running: {days if days is not None else 'unknown'}",
+        f"Still active: {'yes' if ad.get('is_active') else 'no'}",
+        f"Format: {ad.get('display_format') or ('video' if ad.get('video_url') else 'image')}",
+        f"Call to action: {ad.get('cta_text') or ad.get('cta_type') or 'none shown'}",
+        f"Landing page: {ad.get('link_url') or 'unknown'}",
+        "",
+        "Headline:",
+        ad.get("title") or "(none)",
+        "",
+        "Body copy:",
+        ad.get("body") or "(none)",
+        "",
+    ]
+    if images_attached:
+        lines.append(
+            f"{images_attached} creative image(s) are attached above. "
+            "Read them — the visual is half the ad."
+        )
+    else:
+        lines.append(
+            "No creative could be fetched for this ad, so judge the copy alone "
+            "and say so where the visual would have mattered."
+        )
+    return "\n".join(lines)
+
+
+def analyze_ad(ad: dict, image_blocks: list[dict] | None = None) -> dict:
+    """Analyse one ad. Returns the structured critique plus provenance."""
+    image_blocks = image_blocks or []
+    prompt = build_analysis_prompt(ad, len(image_blocks))
+
+    content: list[dict] = [*image_blocks, {"type": "text", "text": prompt}]
+    analysis = call_model(
+        system=ANALYSIS_SYSTEM,
+        content=content,
+        schema=ANALYSIS_SCHEMA,
+        effort="medium",
+    )
+
+    # Count the images that actually reached the model, not the URLs offered —
+    # otherwise the "text-only analysis" disclosure in the UI would be a lie.
+    analysis["images_analysed"] = len(image_blocks)
+    analysis["creatives_available"] = len(ad.get("image_urls") or []) + (
+        1 if ad.get("video_preview_image") else 0
+    )
+    analysis["language"] = "ar" if is_arabic(ad.get("body")) else "en"
+    analysis["days_running"] = ad.get("days_running")
+    analysis["model"] = settings.anthropic_model
+    return analysis
