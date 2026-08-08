@@ -1,0 +1,122 @@
+import { useState } from "react";
+import AdCard from "../components/AdCard";
+import EmptyState from "../components/EmptyState";
+import SearchControls, { costOf } from "../components/SearchControls";
+import SearchProgress from "../components/SearchProgress";
+import { useToast } from "../components/Toast";
+import { api } from "../lib/api";
+import { formatCost, formatCount, formatTotal } from "../lib/format";
+
+const DEFAULT_FORM = {
+  q: "",
+  country: "EG",
+  format: "all",
+  // The Ad Library's own default. Matching it keeps our counts in agreement
+  // with what the user sees in their own browser.
+  status: "active",
+  sort: "relevance",
+  limit: 50,
+};
+
+export default function Search() {
+  const toast = useToast();
+  const [form, setForm] = useState(DEFAULT_FORM);
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  // There is deliberately no useEffect running a search on mount. Every search
+  // is a paid scrape, and an effect here would spend money on every page load
+  // and on every hot reload during development.
+  async function runSearch(overrides = {}) {
+    const params = { ...form, ...overrides };
+    setForm(params);
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await api.searchAds(params);
+      setResult(data);
+      if (data.ads.length === 0) {
+        toast("No ads came back. Try a broader keyword, or set status to All ads.", "info");
+      }
+    } catch (err) {
+      setError(err.message);
+      toast(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const total = result ? formatTotal(result.total_available, result.total_capped) : null;
+
+  return (
+    <div className="space-y-6">
+      <SearchControls
+        value={form}
+        onChange={setForm}
+        onSubmit={() => runSearch()}
+        loading={loading}
+      />
+
+      {error && (
+        <div className="card border-danger/40 p-4 text-sm text-danger" role="alert">
+          {error}
+        </div>
+      )}
+
+      {loading && <SearchProgress depth={form.limit} />}
+
+      {!loading && !result && <EmptyState onStarter={(starter) => runSearch(starter)} />}
+
+      {!loading && result && (
+        <>
+          <div className="flex flex-col gap-2 border-b border-border pb-4 sm:flex-row sm:items-baseline sm:justify-between">
+            <p className="text-sm text-text-primary">
+              Showing <span className="font-mono tnum">{formatCount(result.ads.length)}</span>
+              {total && (
+                <>
+                  {" of "}
+                  <span className="font-mono tnum">{total}</span> in the Ad Library
+                </>
+              )}
+              {result.query && (
+                <span dir="auto" className="text-text-secondary">
+                  {" "}
+                  for “{result.query}”
+                </span>
+              )}
+            </p>
+            <p className="font-mono text-[11px] text-text-secondary">
+              {result.source === "apify"
+                ? `scraped ${formatCount(result.limit)} · cost ≈ ${formatCost(
+                    result.estimated_cost_usd ?? costOf(result.limit),
+                  )}`
+                : "offline sample · nothing was spent"}
+            </p>
+          </div>
+
+          {result.note && (
+            <p className="rounded-md border border-amber/30 bg-amber/5 p-3 text-xs leading-relaxed text-amber">
+              {result.note}
+            </p>
+          )}
+
+          {result.ads.length === 0 ? (
+            <div className="card p-8 text-center">
+              <p className="font-display text-lg text-text-primary">Nothing matched.</p>
+              <p className="mt-2 text-sm text-text-secondary">
+                The Ad Library has no ads for that keyword in this country with this status.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {result.ads.map((ad) => (
+                <AdCard key={ad.id} ad={ad} />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

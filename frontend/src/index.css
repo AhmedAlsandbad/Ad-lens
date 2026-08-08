@@ -1,0 +1,140 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-bg text-text-primary font-sans antialiased;
+    /* Nothing should ever scroll sideways, least of all on a 375px phone. */
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    @apply bg-green/25 text-text-primary;
+  }
+
+  /* Arabic numerals inside otherwise-Latin UI keep the mono metrics. */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font-family: inherit;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    @apply text-text-secondary/60;
+  }
+
+  *:focus-visible {
+    @apply outline-none ring-2 ring-green/60 ring-offset-2 ring-offset-bg;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-bg;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-border rounded-full;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-white/20;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-surface border border-border rounded-lg;
+  }
+
+  .field {
+    @apply w-full bg-bg border border-border rounded-md px-3 py-2 text-sm text-text-primary
+      placeholder:text-text-secondary focus:border-green/50 transition-colors;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium
+      transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap;
+  }
+
+  .btn-primary {
+    @apply btn bg-green text-bg hover:bg-green-dark;
+  }
+
+  .btn-ghost {
+    @apply btn border border-border text-text-secondary hover:text-text-primary
+      hover:border-white/25;
+  }
+
+  .btn-danger {
+    @apply btn border border-danger/40 text-danger hover:bg-danger/10;
+  }
+
+  .label {
+    @apply block text-[11px] uppercase tracking-[0.14em] text-text-secondary mb-1.5 font-mono;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1
+      text-[11px] font-mono text-text-secondary;
+  }
+
+  .skeleton {
+    background-image: linear-gradient(90deg, #111111 0%, #1a1a1a 50%, #111111 100%);
+    background-size: 1000px 100%;
+    @apply animate-shimmer rounded;
+  }
+}
+
+/* Print: the browser already shapes and right-aligns Arabic correctly, so
+   print-to-PDF is the export path. A server-side PDF writer would need font
+   embedding and bidi work just to match what Chrome does for free. */
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .card,
+  .print-surface {
+    background: #ffffff !important;
+    border-color: #d4d4d4 !important;
+    color: #000000 !important;
+  }
+
+  a[href]::after {
+    content: " (" attr(href) ")";
+    font-size: 10px;
+    color: #666666;
+  }
+}
