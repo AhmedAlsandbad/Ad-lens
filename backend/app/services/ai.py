@@ -14,7 +14,11 @@ import anthropic
 
 from ..config import settings
 
-MAX_TOKENS = 8000
+# Thinking is on by default on the current models, and max_tokens caps
+# thinking *plus* the response text together — so this budget has to cover
+# both or a long script truncates mid-JSON. 16k is the ceiling that still
+# stays clear of the SDK's non-streaming HTTP timeout.
+MAX_TOKENS = 16000
 
 # Arabic block, plus the Arabic supplement and extended ranges.
 _ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-ﷻﹰ-ﻼ]")
@@ -95,6 +99,14 @@ def call_model(
 
     if response.stop_reason == "refusal":
         raise AIError("The model declined to analyse this content.")
+
+    # A truncated answer is cut off mid-JSON, so without this check it would
+    # surface as "malformed JSON" — blaming the model for a budget we set.
+    if response.stop_reason == "max_tokens":
+        raise AIError(
+            "The answer ran out of room before it was finished. Try a shorter script "
+            "or a narrower topic."
+        )
 
     text = next((block.text for block in response.content if block.type == "text"), "")
     if not text.strip():

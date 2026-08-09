@@ -81,13 +81,17 @@ def test_tags_notes_filter_and_delete(client):
 
 def test_swipe_sorts_by_longevity(client):
     seed(client)
-    for ad_id in ("90000000001", "90000000007", "90000000003"):
-        client.post(f"/api/ads/{ad_id}/save")
+    # Fixture ids step by ten. Using ids that do not exist makes every save a
+    # silent 404 and leaves a one-item list that sorts correctly by accident.
+    for ad_id in ("90000000001", "90000000071", "90000000031"):
+        assert client.post(f"/api/ads/{ad_id}/save").status_code == 200
 
     days = [
         ad["days_running"]
         for ad in client.get("/api/swipe/", params={"sort": "longevity"}).json()["ads"]
     ]
+    assert len(days) == 3
+    assert len(set(days)) > 1  # otherwise the ordering assertion proves nothing
     assert days == sorted(days, reverse=True)
 
 
