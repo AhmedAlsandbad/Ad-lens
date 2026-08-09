@@ -209,3 +209,14 @@ def test_brand_can_be_hand_edited_and_read_back(client):
     saved = client.get("/api/brand/").json()["brand"]
     assert saved["extracted_voice"]["tone"] == "ودودة ومباشرة"
     assert saved["extracted_colors"] == ["#0a7c4a"]
+
+
+def test_anchor_links_are_not_reported_as_brand_colours():
+    """`#facade` is six hex characters, and nobody chose it as a colour."""
+    html = """
+    <html><head><style>.btn{background:#0a7c4a}</style></head>
+    <body><a href="#facade">Jump</a><a href="#dad">Also</a>
+    <p style="color:#e4b363">Copy</p></body></html>
+    """
+    colors = extract_colors(html)
+    assert colors == ["#0a7c4a", "#e4b363"]

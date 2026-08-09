@@ -93,20 +93,35 @@ def fetch_image_block(url: str, client: httpx.Client | None = None) -> dict | No
     owns_client = client is None
     client = client or httpx.Client(timeout=httpx.Timeout(10.0, read=25.0), follow_redirects=True)
     try:
+        # Streamed rather than fetched whole: the size cap has to be enforced
+        # while the bytes arrive, or an oversized file is fully downloaded into
+        # memory just to be thrown away.
         # The URL is used byte-for-byte. Facebook signs these; touching a
         # single parameter turns the request into a 403.
-        response = client.get(url, headers=_HEADERS)
-        if response.status_code != 200:
-            return None
+        with client.stream("GET", url, headers=_HEADERS) as response:
+            if response.status_code != 200:
+                return None
 
-        media_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
-        if media_type == "image/jpg":
-            media_type = "image/jpeg"
-        if media_type not in SUPPORTED_MEDIA_TYPES:
-            return None
+            media_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if media_type == "image/jpg":
+                media_type = "image/jpeg"
+            if media_type not in SUPPORTED_MEDIA_TYPES:
+                return None
 
-        raw = response.content
-        if not raw or len(raw) > MAX_IMAGE_BYTES:
+            declared = response.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > MAX_IMAGE_BYTES:
+                return None
+
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in response.iter_bytes():
+                total += len(chunk)
+                if total > MAX_IMAGE_BYTES:
+                    return None  # stops reading; the response closes on exit
+                chunks.append(chunk)
+
+        raw = b"".join(chunks)
+        if not raw:
             return None
         return _block(media_type, raw)
     except (httpx.HTTPError, ValueError):

@@ -141,3 +141,62 @@ def test_ai_error_surfaces_as_502(client, monkeypatch):
     r = client.get("/api/ads/90000000001/analyze")
     assert r.status_code == 502
     assert r.json()["detail"] == "model exploded"
+
+
+def _image_client(handler):
+    import httpx
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_remote_image_is_fetched_and_encoded():
+    import httpx
+
+    client = _image_client(
+        lambda request: httpx.Response(200, content=PNG_1PX, headers={"content-type": "image/png"})
+    )
+    block = fetch_image_block("https://cdn.example/a.png", client=client)
+    assert base64.b64decode(block["source"]["data"]) == PNG_1PX
+
+
+def test_declared_oversize_is_rejected_before_the_body_is_read():
+    """An oversized creative must not be pulled into memory just to be dropped."""
+    import httpx
+
+    served = {"bytes": 0}
+
+    def handler(request):
+        served["bytes"] += 1
+        return httpx.Response(
+            200,
+            content=b"\x00" * 32,
+            headers={"content-type": "image/png", "content-length": str(MAX_IMAGE_BYTES + 1)},
+        )
+
+    assert fetch_image_block("https://cdn.example/big.png", client=_image_client(handler)) is None
+
+
+def test_undeclared_oversize_is_cut_off_mid_stream():
+    import httpx
+
+    oversized = b"\x00" * (MAX_IMAGE_BYTES + 1024)
+    client = _image_client(
+        lambda request: httpx.Response(
+            200, content=oversized, headers={"content-type": "image/png"}
+        )
+    )
+    assert fetch_image_block("https://cdn.example/big.png", client=client) is None
+
+
+def test_non_image_responses_are_skipped():
+    import httpx
+
+    html = _image_client(
+        lambda request: httpx.Response(
+            200, content=b"<html>", headers={"content-type": "text/html"}
+        )
+    )
+    assert fetch_image_block("https://cdn.example/oops", client=html) is None
+
+    missing = _image_client(lambda request: httpx.Response(404))
+    assert fetch_image_block("https://cdn.example/gone.png", client=missing) is None

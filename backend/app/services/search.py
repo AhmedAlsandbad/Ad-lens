@@ -94,10 +94,16 @@ def run_search(
 
     normalised: list[dict] = []
     kept_raw: list[dict] = []
+    seen_ids: set[str] = set()
     for raw in raw_items:
         ad = normalize_ad(raw, fallback_country=country)
         if ad is None:
             continue
+        # Scrapers repeat items across pages. A duplicate would render as two
+        # identical cards sharing one React key, and inflate the result count.
+        if ad["id"] in seen_ids:
+            continue
+        seen_ids.add(ad["id"])
         normalised.append(ad)
         kept_raw.append(raw)
 

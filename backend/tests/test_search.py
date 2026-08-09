@@ -107,3 +107,19 @@ def test_search_reports_the_true_total(client):
     r = client.get("/api/ads/search", params={"q": "perfume"})
     assert r.json()["total_available"] == 2539
     assert r.json()["total_capped"] is False
+
+
+def test_duplicate_ads_from_the_scraper_are_collapsed(client, monkeypatch):
+    """Scrapers repeat items across pages.
+
+    A duplicate would render as two identical cards sharing one React key and
+    inflate the count the UI reports.
+    """
+    from app.services import search as search_service
+
+    items = search_service.load_sample_items()
+    monkeypatch.setattr(search_service, "load_sample_items", lambda: items + items[:3])
+
+    ads = client.get("/api/ads/search", params={"q": "", "status": "all"}).json()["ads"]
+    ids = [ad["id"] for ad in ads]
+    assert len(ids) == len(set(ids))

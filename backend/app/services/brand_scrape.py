@@ -36,6 +36,10 @@ _WHITESPACE = re.compile(r"\n{3,}")
 # Near-black, near-white and pure greys say nothing about a brand.
 _UNINTERESTING = {"#fff", "#ffffff", "#000", "#000000", "#f5f5f5", "#eee", "#eeeeee", "#ccc"}
 
+# Attributes that actually carry a colour, as opposed to anything that merely
+# starts with a hash.
+_COLOR_ATTRIBUTES = ("style", "fill", "stroke", "color", "bgcolor", "stop-color")
+
 
 def _result(source: str, **kwargs) -> dict:
     base = {
@@ -111,12 +115,28 @@ def extract_text(html: str) -> tuple[str, str | None]:
 
 
 def extract_colors(html: str, limit: int = 6) -> list[str]:
-    """Pull the brand's own hex colours out of its markup and inline CSS.
+    """Pull the brand's own hex colours out of its stylesheets and style attributes.
 
     Read from the page rather than asked of the model: a colour palette is a
-    fact about the site, and a guessed one would be worse than none.
+    fact about the site, and a guessed one would be worse than none. Which is
+    also why only colour-bearing contexts are scanned — over raw HTML,
+    `href="#facade"` is six hex characters and would be reported as a brand
+    colour that nobody chose.
     """
-    counts = Counter(match.group(0).lower() for match in _HEX.finditer(html))
+    soup = BeautifulSoup(html, "html.parser")
+
+    fragments: list[str] = [tag.get_text() for tag in soup.find_all("style")]
+    for element in soup.find_all(True):
+        for attribute in _COLOR_ATTRIBUTES:
+            value = element.attrs.get(attribute)
+            if isinstance(value, str):
+                fragments.append(value)
+            elif isinstance(value, list):
+                fragments.append(" ".join(str(item) for item in value))
+
+    counts = Counter(
+        match.group(0).lower() for fragment in fragments for match in _HEX.finditer(fragment)
+    )
     return [colour for colour, _ in counts.most_common(limit * 4) if colour not in _UNINTERESTING][
         :limit
     ]
