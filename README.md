@@ -17,19 +17,30 @@ Four screens: **Search · Swipe file · Brand DNA · Generate**.
 ## Quickstart
 
 ```bash
-# 1. Credentials
+./run.sh
+```
+
+Installs what is missing, starts both servers, and prints the URL. Re-running
+is safe — it never overwrites your `.env`. Ctrl-C stops both.
+
+Open <http://localhost:5173>.
+
+<details>
+<summary>Or run the two halves yourself</summary>
+
+```bash
 cp .env.example .env          # then fill in the two keys (both optional to start)
 
-# 2. Backend
 python -m venv .venv && source .venv/bin/activate
 pip install -r backend/requirements.txt
 cd backend && uvicorn app.main:app --reload --port 8000
 
-# 3. Frontend (second terminal)
+# second terminal
 cd frontend && npm install && npm run dev
 ```
 
-Open <http://localhost:5173>.
+On Windows, use WSL or run these two commands directly — `run.sh` is bash.
+</details>
 
 With no keys at all the app still runs: search falls back to a bundled offline
 sample and the AI screens tell you plainly that they need a key.
