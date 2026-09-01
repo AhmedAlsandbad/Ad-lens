@@ -26,11 +26,11 @@ def _store(session: Session, ad_id: str, analysis: dict) -> None:
     row = session.exec(select(AdAnalysisCache).where(AdAnalysisCache.ad_id == ad_id)).first()
     if row:
         row.analysis = analysis
-        row.model = settings.anthropic_model
+        row.model = settings.ai_model
         row.created_at = datetime.utcnow()
         session.add(row)
     else:
-        session.add(AdAnalysisCache(ad_id=ad_id, analysis=analysis, model=settings.anthropic_model))
+        session.add(AdAnalysisCache(ad_id=ad_id, analysis=analysis, model=settings.ai_model))
 
     # Keep a saved copy of this ad in step with the latest analysis.
     saved = session.exec(select(SavedAd).where(SavedAd.meta_ad_id == ad_id)).first()

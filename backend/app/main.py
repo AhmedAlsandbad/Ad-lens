@@ -49,5 +49,6 @@ def health() -> dict:
         "version": __version__,
         "scraper_configured": settings.has_scraper,
         "ai_configured": settings.has_ai,
-        "model": settings.anthropic_model,
+        "model": settings.ai_model,
+        "ai_provider": settings.ai_provider,
     }

@@ -39,6 +39,40 @@ class Settings:
     def anthropic_model(self) -> str:
         return _env("ANTHROPIC_MODEL", "claude-opus-5")
 
+    # -- AI provider ------------------------------------------------------
+    # Anthropic has no free tier. Gemini and Ollama both do, so the model
+    # calls are provider-agnostic and the choice is one line of .env.
+
+    @property
+    def ai_provider(self) -> str:
+        provider = _env("AI_PROVIDER", "anthropic").lower()
+        return provider if provider in {"anthropic", "gemini", "ollama"} else "anthropic"
+
+    @property
+    def gemini_api_key(self) -> str:
+        return _env("GEMINI_API_KEY")
+
+    @property
+    def gemini_model(self) -> str:
+        return _env("GEMINI_MODEL", "gemini-2.0-flash")
+
+    @property
+    def ollama_host(self) -> str:
+        return _env("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+
+    @property
+    def ollama_model(self) -> str:
+        return _env("OLLAMA_MODEL", "qwen2.5:7b")
+
+    @property
+    def ai_model(self) -> str:
+        """The model name for whichever provider is selected."""
+        return {
+            "anthropic": self.anthropic_model,
+            "gemini": self.gemini_model,
+            "ollama": self.ollama_model,
+        }[self.ai_provider]
+
     @property
     def apify_token(self) -> str:
         return _env("APIFY_TOKEN")
@@ -72,7 +106,28 @@ class Settings:
 
     @property
     def has_ai(self) -> bool:
+        """Whether the selected provider is usable.
+
+        Ollama runs locally and needs no key at all, so it counts as
+        configured — reachability is discovered on the first call.
+        """
+        if self.ai_provider == "ollama":
+            return True
+        if self.ai_provider == "gemini":
+            return bool(self.gemini_api_key)
         return bool(self.anthropic_api_key)
+
+    @property
+    def missing_key_message(self) -> str:
+        if self.ai_provider == "gemini":
+            return (
+                "GEMINI_API_KEY is not set. Get a free one at aistudio.google.com "
+                "and add it to .env."
+            )
+        return (
+            "ANTHROPIC_API_KEY is not set. Add it to .env, or switch to a free "
+            "provider with AI_PROVIDER=gemini or AI_PROVIDER=ollama."
+        )
 
 
 @lru_cache

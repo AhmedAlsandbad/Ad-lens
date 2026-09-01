@@ -11,6 +11,7 @@ import json
 import re
 
 import anthropic
+import httpx
 
 from ..config import settings
 
@@ -30,8 +31,15 @@ class AIError(RuntimeError):
 
 def _client() -> anthropic.Anthropic:
     if not settings.has_ai:
-        raise AIError("ANTHROPIC_API_KEY is not set — add it to .env to use AI features.")
+        raise AIError(settings.missing_key_message)
     return anthropic.Anthropic(api_key=settings.anthropic_api_key)
+
+
+def _blocks(content: list[dict] | str) -> list[dict]:
+    """Normalise to Anthropic-style content blocks, the internal format."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return content
 
 
 def arabic_ratio(text: str | None) -> float:
@@ -62,6 +70,15 @@ def _string(description: str) -> dict:
     return {"type": "string", "description": description}
 
 
+def _parse(text: str) -> dict:
+    if not text.strip():
+        raise AIError("The model returned an empty response.")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise AIError("The model returned malformed JSON.") from exc
+
+
 def call_model(
     *,
     system: str,
@@ -70,9 +87,25 @@ def call_model(
     max_tokens: int = MAX_TOKENS,
     effort: str = "medium",
 ) -> dict:
-    """One structured call. Returns the parsed object.
+    """One structured call against whichever provider is configured.
 
-    Structured outputs replace the old trick of prefilling an assistant turn
+    Anthropic has no free tier, so the same call runs on Gemini's free tier or
+    on a local Ollama instead — the rest of the app never knows which.
+    """
+    provider = settings.ai_provider
+    if provider == "gemini":
+        return _call_gemini(system=system, content=content, schema=schema, max_tokens=max_tokens)
+    if provider == "ollama":
+        return _call_ollama(system=system, content=content, schema=schema)
+    return _call_anthropic(
+        system=system, content=content, schema=schema, max_tokens=max_tokens, effort=effort
+    )
+
+
+def _call_anthropic(
+    *, system: str, content: list[dict] | str, schema: dict, max_tokens: int, effort: str
+) -> dict:
+    """Structured outputs replace the old trick of prefilling an assistant turn
     with an opening brace — prefill is rejected on current models, and a
     schema is a stronger guarantee than a hint anyway.
     """
@@ -82,14 +115,7 @@ def call_model(
             model=settings.anthropic_model,
             max_tokens=max_tokens,
             system=system,
-            messages=[
-                {
-                    "role": "user",
-                    "content": content
-                    if isinstance(content, list)
-                    else [{"type": "text", "text": content}],
-                }
-            ],
+            messages=[{"role": "user", "content": _blocks(content)}],
             output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         )
     except anthropic.APIStatusError as exc:
@@ -108,14 +134,161 @@ def call_model(
             "or a narrower topic."
         )
 
-    text = next((block.text for block in response.content if block.type == "text"), "")
-    if not text.strip():
-        raise AIError("The model returned an empty response.")
+    return _parse(next((block.text for block in response.content if block.type == "text"), ""))
+
+
+# -- Free providers --------------------------------------------------------
+
+
+def _gemini_schema(node: object) -> object:
+    """Gemini's responseSchema is a narrower dialect than JSON Schema.
+
+    additionalProperties is rejected outright, and enum is only meaningful on
+    strings — an integer enum makes the whole schema invalid.
+    """
+    if isinstance(node, list):
+        return [_gemini_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+
+    cleaned = {k: v for k, v in node.items() if k != "additionalProperties"}
+    if cleaned.get("type") == "integer":
+        cleaned.pop("enum", None)
+    return {key: _gemini_schema(value) for key, value in cleaned.items()}
+
+
+def _gemini_parts(content: list[dict] | str) -> list[dict]:
+    parts: list[dict] = []
+    for block in _blocks(content):
+        if block.get("type") == "text":
+            parts.append({"text": block["text"]})
+        elif block.get("type") == "image":
+            source = block.get("source") or {}
+            parts.append(
+                {
+                    "inline_data": {
+                        "mime_type": source.get("media_type", "image/png"),
+                        "data": source.get("data", ""),
+                    }
+                }
+            )
+    return parts
+
+
+def _call_gemini(*, system: str, content: list[dict] | str, schema: dict, max_tokens: int) -> dict:
+    if not settings.gemini_api_key:
+        raise AIError(settings.missing_key_message)
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent"
+    )
+    payload = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": _gemini_parts(content)}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": _gemini_schema(schema),
+            "maxOutputTokens": max_tokens,
+        },
+    }
 
     try:
-        return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise AIError("The model returned malformed JSON.") from exc
+        response = httpx.post(
+            url,
+            params={"key": settings.gemini_api_key},
+            json=payload,
+            timeout=httpx.Timeout(connect=20.0, read=180.0, write=60.0, pool=30.0),
+        )
+    except httpx.TimeoutException as exc:
+        raise AIError("Gemini timed out.") from exc
+    except httpx.HTTPError as exc:
+        raise AIError(f"Could not reach Gemini: {exc}") from exc
+
+    if response.status_code == 429:
+        raise AIError("Gemini's free tier is rate-limited right now. Wait a minute and try again.")
+    if response.status_code >= 400:
+        raise AIError(f"Gemini returned {response.status_code}: {response.text[:300]}")
+
+    body = response.json()
+    candidates = body.get("candidates") or []
+    if not candidates:
+        # A blocked prompt comes back with no candidate at all.
+        reason = (body.get("promptFeedback") or {}).get("blockReason")
+        raise AIError(f"Gemini declined the request{f' ({reason})' if reason else ''}.")
+
+    candidate = candidates[0]
+    if candidate.get("finishReason") == "MAX_TOKENS":
+        raise AIError(
+            "The answer ran out of room before it was finished. Try a shorter script "
+            "or a narrower topic."
+        )
+
+    parts = (candidate.get("content") or {}).get("parts") or []
+    return _parse("".join(part.get("text", "") for part in parts))
+
+
+def _ollama_message(content: list[dict] | str) -> dict:
+    """Ollama takes one text body plus a separate list of base64 images."""
+    texts: list[str] = []
+    images: list[str] = []
+    for block in _blocks(content):
+        if block.get("type") == "text":
+            texts.append(block["text"])
+        elif block.get("type") == "image":
+            data = (block.get("source") or {}).get("data")
+            if data:
+                images.append(data)
+
+    message: dict = {"role": "user", "content": "\n\n".join(texts)}
+    if images:
+        message["images"] = images
+    return message
+
+
+def _call_ollama(*, system: str, content: list[dict] | str, schema: dict) -> dict:
+    message = _ollama_message(content)
+
+    def send(with_images: bool) -> httpx.Response:
+        payload_message = dict(message)
+        if not with_images:
+            payload_message.pop("images", None)
+        return httpx.post(
+            f"{settings.ollama_host}/api/chat",
+            json={
+                "model": settings.ollama_model,
+                "messages": [{"role": "system", "content": system}, payload_message],
+                "format": schema,
+                "stream": False,
+                "options": {"num_ctx": 8192},
+            },
+            timeout=httpx.Timeout(connect=10.0, read=600.0, write=60.0, pool=30.0),
+        )
+
+    try:
+        response = send(with_images=True)
+        # Text-only models reject an images field. Losing the creative is far
+        # better than losing the analysis, so drop them and try once more.
+        if response.status_code >= 400 and "images" in message:
+            response = send(with_images=False)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise AIError(
+            f"Ollama isn't reachable at {settings.ollama_host}. Start it with `ollama serve`."
+        ) from exc
+    except httpx.TimeoutException as exc:
+        raise AIError("Ollama took too long. A smaller model will be quicker.") from exc
+    except httpx.HTTPError as exc:
+        raise AIError(f"Could not reach Ollama: {exc}") from exc
+
+    if response.status_code == 404:
+        raise AIError(
+            f"Ollama has no model called {settings.ollama_model}. "
+            f"Pull it first: ollama pull {settings.ollama_model}"
+        )
+    if response.status_code >= 400:
+        raise AIError(f"Ollama returned {response.status_code}: {response.text[:300]}")
+
+    return _parse((response.json().get("message") or {}).get("content", ""))
 
 
 # --------------------------------------------------------------------------
@@ -236,7 +409,7 @@ def analyze_ad(ad: dict, image_blocks: list[dict] | None = None) -> dict:
     )
     analysis["language"] = "ar" if is_arabic(ad.get("body")) else "en"
     analysis["days_running"] = ad.get("days_running")
-    analysis["model"] = settings.anthropic_model
+    analysis["model"] = settings.ai_model
     return analysis
 
 
@@ -324,7 +497,7 @@ def build_brand_voice(brand_name: str, sources: list[dict]) -> dict:
     profile["sources_blocked"] = [
         {"source": s.get("source"), "note": s.get("note")} for s in sources if s not in usable
     ]
-    profile["model"] = settings.anthropic_model
+    profile["model"] = settings.ai_model
     return profile
 
 

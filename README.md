@@ -45,15 +45,51 @@ On Windows, use WSL or run these two commands directly — `run.sh` is bash.
 With no keys at all the app still runs: search falls back to a bundled offline
 sample and the AI screens tell you plainly that they need a key.
 
+`.env` is gitignored. Never commit real keys.
+
+## Running it for free
+
+Nothing here has to be paid for.
+
+**Search** — Apify's free plan includes about **$5 of credit a month**. At
+roughly $0.75 per 1,000 ads that is a few thousand ads a month, which is more
+than most people search. Just add `APIFY_TOKEN`.
+
+**The AI screens** — Anthropic has no free tier, so the model calls are
+provider-agnostic. Pick one in `.env`:
+
+| `AI_PROVIDER` | Cost | Notes |
+|---|---|---|
+| `anthropic` (default) | paid | Best quality. |
+| `gemini` | **free tier** | Reads creative, good Arabic. Key: <https://aistudio.google.com/apikey> |
+| `ollama` | **free, local** | No account, works offline. Slower, and quality depends on the model. |
+
+```bash
+# Gemini's free tier
+AI_PROVIDER=gemini
+GEMINI_API_KEY=...
+
+# or entirely on your own machine
+AI_PROVIDER=ollama          # then: ollama pull qwen2.5:7b
+```
+
+Ollama needs no key at all — `/health` reports it as configured and
+reachability is discovered on the first call. For it to read the creative as
+well as the copy, pull a vision model (`llama3.2-vision`); with a text-only
+model the images are dropped automatically and the analysis says so rather
+than pretending it saw them.
+
+### All settings
+
 | Variable | Where to get it | Needed for |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | <https://console.anthropic.com> | Analysis, Brand DNA, Generate |
 | `APIFY_TOKEN` | <https://console.apify.com> → Settings → API tokens | Live ad search |
 | `APIFY_ACTOR` | defaults to `curious_coder/facebook-ads-library-scraper` | Live ad search |
-| `ANTHROPIC_MODEL` | defaults to `claude-opus-5` | — |
+| `AI_PROVIDER` | `anthropic` \| `gemini` \| `ollama` | Which model answers |
+| `ANTHROPIC_API_KEY` | <https://console.anthropic.com> | `AI_PROVIDER=anthropic` |
+| `GEMINI_API_KEY` | <https://aistudio.google.com/apikey> | `AI_PROVIDER=gemini` |
+| `OLLAMA_HOST` / `OLLAMA_MODEL` | defaults to `localhost:11434` / `qwen2.5:7b` | `AI_PROVIDER=ollama` |
 | `DATABASE_URL` | defaults to `sqlite:///./app.db` | — |
-
-`.env` is gitignored. Never commit real keys.
 
 ---
 
