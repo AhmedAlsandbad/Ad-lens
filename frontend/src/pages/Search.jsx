@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AdCard from "../components/AdCard";
 import AnalysisDrawer from "../components/AnalysisDrawer";
 import EmptyState from "../components/EmptyState";
@@ -19,6 +19,10 @@ const DEFAULT_FORM = {
   limit: 50,
 };
 
+// Cards rendered per batch. A 1000-ad search rendered every card (and its
+// images) at once; now the grid grows as the user scrolls.
+const PAGE_SIZE = 60;
+
 export default function Search() {
   const toast = useToast();
   const [form, setForm] = useState(DEFAULT_FORM);
@@ -31,6 +35,8 @@ export default function Search() {
   const [analysis, setAnalysis] = useState(null);
   const [analysing, setAnalysing] = useState(false);
   const [analysisError, setAnalysisError] = useState(null);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const sentinel = useRef(null);
 
   async function saveAd(ad) {
     try {
@@ -63,6 +69,13 @@ export default function Search() {
     }
   }
 
+  // Stable identities for AdCard's memo. The ref always points at the latest
+  // closures, so the handlers never act on stale state.
+  const handlers = useRef({});
+  handlers.current = { runAnalysis, saveAd };
+  const onAnalyze = useCallback((ad) => handlers.current.runAnalysis(ad), []);
+  const onSave = useCallback((ad) => handlers.current.saveAd(ad), []);
+
   // There is deliberately no useEffect running a search on mount. Every search
   // is a paid scrape, and an effect here would spend money on every page load
   // and on every hot reload during development.
@@ -73,6 +86,7 @@ export default function Search() {
     setError(null);
     try {
       const data = await api.searchAds(params);
+      setVisibleCount(PAGE_SIZE);
       setResult(data);
       if (data.ads.length === 0) {
         toast("No ads came back. Try a broader keyword, or set status to All ads.", "info");
@@ -84,6 +98,25 @@ export default function Search() {
       setLoading(false);
     }
   }
+
+  const adCount = result?.ads.length ?? 0;
+  const hasMore = visibleCount < adCount;
+  const showMore = useCallback(() => setVisibleCount((count) => count + PAGE_SIZE), []);
+
+  // Load the next batch as the end of the grid scrolls into view. The button
+  // below does the same for keyboards and browsers without the observer.
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!hasMore || !node || typeof IntersectionObserver === "undefined") return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) showMore();
+      },
+      { rootMargin: "800px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, showMore, visibleCount]);
 
   const total = result ? formatTotal(result.total_available, result.total_capped) : null;
 
@@ -147,18 +180,29 @@ export default function Search() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {result.ads.map((ad) => (
-                <AdCard
-                  key={ad.id}
-                  ad={ad}
-                  onAnalyze={(target) => runAnalysis(target)}
-                  onSave={saveAd}
-                  saved={savedIds.has(ad.id)}
-                  busy={analysing && drawerAd?.id === ad.id}
-                />
-              ))}
-            </div>
+            <>
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {result.ads.slice(0, visibleCount).map((ad, index) => (
+                  <AdCard
+                    key={ad.id}
+                    ad={ad}
+                    onAnalyze={onAnalyze}
+                    onSave={onSave}
+                    saved={savedIds.has(ad.id)}
+                    busy={analysing && drawerAd?.id === ad.id}
+                    animate={index < PAGE_SIZE}
+                  />
+                ))}
+              </div>
+              {hasMore && (
+                <div ref={sentinel} className="flex justify-center pt-2">
+                  <button type="button" onClick={showMore} className="btn-ghost">
+                    Show more ({formatCount(Math.min(PAGE_SIZE, adCount - visibleCount))} of{" "}
+                    {formatCount(adCount - visibleCount)} remaining)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}

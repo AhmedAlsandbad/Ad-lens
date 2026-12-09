@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import AdCreative from "./AdCreative";
 import BiText from "./BiText";
 import LongevityBadge from "./LongevityBadge";
@@ -12,14 +12,17 @@ const PLATFORM_LABEL = {
   THREADS: "TH",
 };
 
-export default function AdCard({ ad, onAnalyze, onSave, saved = false, busy = false }) {
+// Memoised: a search can render hundreds of cards, and without this every
+// save, drawer toggle or analysis state change re-rendered all of them.
+// Keep the props stable (useCallback handlers, boolean flags) or it is moot.
+function AdCard({ ad, onAnalyze, onSave, saved = false, busy = false, animate = true }) {
   const [expanded, setExpanded] = useState(false);
   const body = ad.body || "";
   const isLong = body.length > 280;
   const shown = expanded || !isLong ? body : `${body.slice(0, 280)}…`;
 
   return (
-    <article className="card flex flex-col overflow-hidden animate-fade-in">
+    <article className={`card flex flex-col overflow-hidden${animate ? " animate-fade-in" : ""}`}>
       <header className="flex items-start gap-3 p-4">
         {ad.page_profile_picture ? (
           <img
@@ -121,3 +124,5 @@ export default function AdCard({ ad, onAnalyze, onSave, saved = false, busy = fa
     </article>
   );
 }
+
+export default memo(AdCard);
