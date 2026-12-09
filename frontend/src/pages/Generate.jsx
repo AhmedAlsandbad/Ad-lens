@@ -33,8 +33,9 @@ export default function Generate() {
       .brand()
       .then(({ brand }) => setBrandReady(Boolean(brand?.extracted_voice)))
       .catch(() => setBrandReady(false));
+    // The seed picker needs four fields, not each ad's creative and analysis.
     api
-      .swipe()
+      .swipe({ fields: "summary" })
       .then((data) => setSavedAds(data.ads))
       .catch(() => setSavedAds([]));
     refreshHistory();
