@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 
 import anthropic
 import httpx
@@ -29,10 +30,37 @@ class AIError(RuntimeError):
     """The model could not be reached, or answered with something unusable."""
 
 
+# Reused across calls: building a client per request threw away its
+# connection pool, so every analysis paid a fresh TCP + TLS handshake.
+_anthropic_clients: dict[str, anthropic.Anthropic] = {}
+_http_client: httpx.Client | None = None
+_clients_lock = threading.Lock()
+
+
 def _client() -> anthropic.Anthropic:
+    """One Anthropic client per API key, created on first use.
+
+    Keyed by key so a changed (or re-blanked) credential takes effect at once.
+    """
     if not settings.has_ai:
         raise AIError(settings.missing_key_message)
-    return anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    key = settings.anthropic_api_key
+    with _clients_lock:
+        client = _anthropic_clients.get(key)
+        if client is None:
+            client = anthropic.Anthropic(api_key=key)
+            _anthropic_clients.clear()  # a rotated key leaves no stale client behind
+            _anthropic_clients[key] = client
+        return client
+
+
+def _http() -> httpx.Client:
+    """Shared HTTP client for Gemini and Ollama. Timeouts are set per request."""
+    global _http_client
+    with _clients_lock:
+        if _http_client is None or _http_client.is_closed:
+            _http_client = httpx.Client()
+        return _http_client
 
 
 def _blocks(content: list[dict] | str) -> list[dict]:
@@ -194,7 +222,7 @@ def _call_gemini(*, system: str, content: list[dict] | str, schema: dict, max_to
     }
 
     try:
-        response = httpx.post(
+        response = _http().post(
             url,
             params={"key": settings.gemini_api_key},
             json=payload,
@@ -253,7 +281,7 @@ def _call_ollama(*, system: str, content: list[dict] | str, schema: dict) -> dic
         payload_message = dict(message)
         if not with_images:
             payload_message.pop("images", None)
-        return httpx.post(
+        return _http().post(
             f"{settings.ollama_host}/api/chat",
             json={
                 "model": settings.ollama_model,
