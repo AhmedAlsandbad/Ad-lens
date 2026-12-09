@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import AdCard from "../components/AdCard";
 import AnalysisDrawer from "../components/AnalysisDrawer";
 import EmptyState from "../components/EmptyState";
@@ -47,19 +47,27 @@ export default function Search() {
     }
   }
 
+  // The ad whose analysis the drawer is waiting for. Analyses take seconds;
+  // without this, opening ad A then ad B lets A's late reply land under B.
+  const analysisFor = useRef(null);
+
   async function runAnalysis(ad, refresh = false) {
+    const switching = analysisFor.current !== ad.id;
+    analysisFor.current = ad.id;
     setDrawerAd(ad);
     setAnalysing(true);
     setAnalysisError(null);
-    if (refresh) setAnalysis(null);
+    if (refresh || switching) setAnalysis(null);
     try {
       const data = await api.analyzeAd(ad.id, refresh);
+      if (analysisFor.current !== ad.id) return;
       setAnalysis(data);
     } catch (err) {
+      if (analysisFor.current !== ad.id) return;
       setAnalysisError(err.message);
       toast(err.message, "error");
     } finally {
-      setAnalysing(false);
+      if (analysisFor.current === ad.id) setAnalysing(false);
     }
   }
 
@@ -170,8 +178,10 @@ export default function Search() {
         loading={analysing}
         error={analysisError}
         onClose={() => {
+          analysisFor.current = null;
           setDrawerAd(null);
           setAnalysis(null);
+          setAnalysing(false);
           setAnalysisError(null);
         }}
         onRefresh={() => drawerAd && runAnalysis(drawerAd, true)}
