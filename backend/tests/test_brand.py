@@ -220,3 +220,81 @@ def test_anchor_links_are_not_reported_as_brand_colours():
     """
     colors = extract_colors(html)
     assert colors == ["#0a7c4a", "#e4b363"]
+
+
+def test_website_and_instagram_are_read_concurrently_in_order(client, monkeypatch):
+    import threading
+    import time
+
+    state = {"active": 0, "peak": 0}
+    lock = threading.Lock()
+
+    def slow(source, delay):
+        with lock:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        time.sleep(delay)
+        with lock:
+            state["active"] -= 1
+        return {
+            "source": source,
+            "text": f"{source} copy",
+            "blocked": False,
+            "note": "",
+            "colors": [],
+            "url": "https://x",
+        }
+
+    # Website is slower, so it finishes last; it must still come first.
+    monkeypatch.setattr(brand_router, "read_page", lambda url, source="website": slow(source, 0.4))
+    monkeypatch.setattr(brand_router, "read_instagram", lambda url: slow("instagram", 0.2))
+    captured = {}
+
+    def fake_voice(brand_name, sources):
+        captured["order"] = [s["source"] for s in sources]
+        return {"tone": "warm"}
+
+    monkeypatch.setattr(brand_router, "build_brand_voice", fake_voice)
+
+    started = time.perf_counter()
+    r = client.post(
+        "/api/brand/build",
+        json={
+            "brand_name": "Nour",
+            "website_url": "https://nour.example",
+            "instagram_url": "https://instagram.com/nour",
+            "document_text": "copy",
+        },
+    )
+    elapsed = time.perf_counter() - started
+
+    assert r.status_code == 200, r.text
+    assert captured["order"] == ["website", "instagram", "pasted copy"]
+    assert state["peak"] == 2
+    assert elapsed < 0.55  # sequential would be 0.6s+
+
+
+def test_page_html_is_parsed_once(patched_client, monkeypatch):
+    patched_client(lambda request: httpx.Response(200, text=HTML))
+    parses = []
+    real = brand_scrape.BeautifulSoup
+
+    def counting(*args, **kwargs):
+        parses.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(brand_scrape, "BeautifulSoup", counting)
+    result = read_page("https://nour.example")
+
+    assert len(parses) == 1
+    # Colours still found even though extract_text strips <style> from the shared soup.
+    assert "#0a7c4a" in result["colors"]
+    assert "Your signature scent" in result["text"]
+
+
+def test_extractors_accept_a_parsed_soup():
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(HTML, "html.parser")
+    assert extract_colors(soup) == extract_colors(HTML)
+    assert extract_text(soup) == extract_text(HTML)
