@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from collections import OrderedDict
 from datetime import datetime
 
 from sqlmodel import Session, select
@@ -16,6 +19,55 @@ OFFLINE_NOTE = (
     "No APIFY_TOKEN set, so these are bundled sample ads with synthetic creatives, "
     "not live Ad Library data. Add a token to .env to run a real search."
 )
+
+
+# --- Scrape cache ---------------------------------------------------------
+#
+# Every live search is a paid Apify run that takes 30 seconds to minutes. The
+# same search repeated a few minutes later (re-sorting, coming back from the
+# swipe file, a second tab) would pay again for the same rows. Cache the raw
+# dataset items per scrape-affecting parameters; sorting, scoring and
+# persisting all happen locally after the fetch, so they still run on a hit.
+
+SEARCH_CACHE_TTL_SECONDS = 45 * 60
+SEARCH_CACHE_MAX_ENTRIES = 64
+
+_CacheKey = tuple[str, str, str, str, int]
+_search_cache: OrderedDict[_CacheKey, tuple[float, list[dict]]] = OrderedDict()
+_search_cache_lock = threading.Lock()
+
+
+def _cache_key(q: str, country: str, status: str, media: str, depth: int) -> _CacheKey:
+    """Only the parameters that change what the actor scrapes. Not sort."""
+    query = " ".join((q or "").split())
+    return (query, (country or "EG").upper(), status, media, depth)
+
+
+def _cache_get(key: _CacheKey) -> list[dict] | None:
+    with _search_cache_lock:
+        entry = _search_cache.get(key)
+        if entry is None:
+            return None
+        stored_at, items = entry
+        if time.monotonic() - stored_at > SEARCH_CACHE_TTL_SECONDS:
+            del _search_cache[key]
+            return None
+        _search_cache.move_to_end(key)
+        return list(items)
+
+
+def _cache_put(key: _CacheKey, items: list[dict]) -> None:
+    with _search_cache_lock:
+        _search_cache[key] = (time.monotonic(), list(items))
+        _search_cache.move_to_end(key)
+        while len(_search_cache) > SEARCH_CACHE_MAX_ENTRIES:
+            _search_cache.popitem(last=False)
+
+
+def clear_search_cache() -> None:
+    """Drop every cached scrape. Used by tests; safe to call any time."""
+    with _search_cache_lock:
+        _search_cache.clear()
 
 
 def persist_scraped(session: Session, raw_items: list[dict], normalised: list[dict]) -> int:
@@ -80,13 +132,25 @@ def run_search(
     sort: str = "relevance",
     status: str = "active",
     limit: int = 50,
+    refresh: bool = False,
 ) -> dict:
     depth = clamp_depth(limit)
     source = "apify"
     note: str | None = None
+    cached = False
 
     if settings.has_scraper:
-        raw_items = fetch_ads(q, country=country, status=status, media_type=media, limit=depth)
+        key = _cache_key(q, country, status, media, depth)
+        hit = None if refresh else _cache_get(key)
+        if hit is not None:
+            raw_items = hit
+            cached = True
+        else:
+            raw_items = fetch_ads(q, country=country, status=status, media_type=media, limit=depth)
+            # An empty result is more often a transient scraper hiccup than a
+            # real answer; don't pin it for 45 minutes.
+            if raw_items:
+                _cache_put(key, raw_items)
     else:
         source = "offline-sample"
         note = OFFLINE_NOTE
@@ -130,7 +194,9 @@ def run_search(
         "limit": depth,
         "total_available": total_available,
         "total_capped": total_capped,
-        "estimated_cost_usd": estimated_cost(depth) if source == "apify" else 0.0,
+        # A cache hit cost nothing; the figure reports what this request spent.
+        "estimated_cost_usd": estimated_cost(depth) if source == "apify" and not cached else 0.0,
+        "cached": cached,
         "query": q,
         "country": country.upper(),
         "status": status,
@@ -141,6 +207,7 @@ def run_search(
 
 __all__ = [
     "ScraperError",
+    "clear_search_cache",
     "get_scraped",
     "persist_scraped",
     "run_search",
