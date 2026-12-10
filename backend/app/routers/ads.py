@@ -24,9 +24,13 @@ def search_ads(
     # makes our counts agree with what the user sees in their own browser.
     status: str = Query("active", pattern="^(active|all|inactive)$"),
     limit: int = Query(50, ge=1, le=1000, description=f"Scrape depth. Offered: {DEPTH_CHOICES}"),
+    refresh: bool = Query(False, description="Ignore the cached scrape and pay for a new one."),
     session: Session = Depends(get_session),
 ) -> dict:
-    """Search the public Ad Library. Costs money — only ever on an explicit click."""
+    """Search the public Ad Library. Costs money — only ever on an explicit click.
+
+    Repeat searches within 45 minutes reuse the cached scrape unless refresh=true.
+    """
     try:
         return run_search(
             session,
@@ -36,6 +40,7 @@ def search_ads(
             sort=sort,
             status=status,
             limit=limit,
+            refresh=refresh,
         )
     except ScraperError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
