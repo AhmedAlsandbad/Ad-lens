@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import AnalysisDrawer from "../components/AnalysisDrawer";
 import SavedAdCard from "../components/SavedAdCard";
@@ -41,17 +41,26 @@ export default function Swipe() {
     load();
   }, [load]);
 
+  // The ad whose analysis the drawer is waiting for. Analyses take seconds;
+  // without this, opening ad A then ad B lets A's late reply land under B.
+  const analysisFor = useRef(null);
+
   async function openAnalysis(ad, refresh = false) {
+    const switching = analysisFor.current !== ad.id;
+    analysisFor.current = ad.id;
     setDrawerAd(ad);
     setAnalysing(true);
     setAnalysisError(null);
-    if (refresh) setAnalysis(null);
+    if (refresh || switching) setAnalysis(null);
     try {
-      setAnalysis(await api.analyzeAd(ad.id, refresh));
+      const data = await api.analyzeAd(ad.id, refresh);
+      if (analysisFor.current !== ad.id) return;
+      setAnalysis(data);
     } catch (err) {
+      if (analysisFor.current !== ad.id) return;
       setAnalysisError(err.message);
     } finally {
-      setAnalysing(false);
+      if (analysisFor.current === ad.id) setAnalysing(false);
     }
   }
 
@@ -153,8 +162,10 @@ export default function Swipe() {
         loading={analysing}
         error={analysisError}
         onClose={() => {
+          analysisFor.current = null;
           setDrawerAd(null);
           setAnalysis(null);
+          setAnalysing(false);
           setAnalysisError(null);
         }}
         onRefresh={() => drawerAd && openAnalysis(drawerAd, true)}
