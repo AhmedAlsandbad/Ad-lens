@@ -31,9 +31,16 @@ IMAGE_BLOCK = {
 }
 
 
+class _FakeHTTP:
+    """Stands in for the shared httpx.Client; only .post is used."""
+
+    def __init__(self, post):
+        self.post = post
+
+
 @pytest.fixture
 def capture(monkeypatch):
-    """Swap httpx.post for a fake, returning the request it was handed."""
+    """Swap the shared HTTP client for a fake, returning the request it was handed."""
     seen: dict = {}
 
     def install(status: int = 200, body: dict | None = None, fail_first: bool = False):
@@ -49,7 +56,7 @@ def capture(monkeypatch):
                 return httpx.Response(400, json={"error": "no images on this model"})
             return httpx.Response(status, json=body or {})
 
-        monkeypatch.setattr(ai.httpx, "post", fake_post)
+        monkeypatch.setattr(ai, "_http", lambda: _FakeHTTP(fake_post))
         return seen
 
     return install
@@ -211,7 +218,7 @@ def test_ollama_not_running_says_how_to_start_it(monkeypatch):
     def refuse(url, **kwargs):
         raise httpx.ConnectError("connection refused")
 
-    monkeypatch.setattr(ai.httpx, "post", refuse)
+    monkeypatch.setattr(ai, "_http", lambda: _FakeHTTP(refuse))
 
     with pytest.raises(AIError, match="ollama serve"):
         call_model(system="s", content="c", schema=SCHEMA)

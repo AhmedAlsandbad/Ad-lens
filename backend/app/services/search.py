@@ -7,13 +7,16 @@ import time
 from collections import OrderedDict
 from datetime import datetime
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from ..config import settings
 from ..models import ScrapedAd
 from .apify import ScraperError, clamp_depth, estimated_cost, fetch_ads, load_sample_items
 from .normalize import extract_total, normalize_ad
 from .relevance import score_ad, sort_ads
+
+# SQLite caps bound parameters per statement (999 on older builds).
+_IN_CHUNK = 500
 
 OFFLINE_NOTE = (
     "No APIFY_TOKEN set, so these are bundled sample ads with synthetic creatives, "
@@ -82,8 +85,17 @@ def persist_scraped(session: Session, raw_items: list[dict], normalised: list[di
     now = datetime.utcnow()
     by_id = {ad["id"]: raw for ad, raw in zip(normalised, raw_items, strict=True)}
 
+    # One IN query per chunk for the ids already stored, instead of a
+    # session.get round trip per ad (1000 queries for a 1000-ad search).
+    existing_by_id: dict[str, ScrapedAd] = {}
+    ids = list(by_id)
+    for start in range(0, len(ids), _IN_CHUNK):
+        chunk = ids[start : start + _IN_CHUNK]
+        for row in session.exec(select(ScrapedAd).where(col(ScrapedAd.ad_id).in_(chunk))):
+            existing_by_id[row.ad_id] = row
+
     for ad_id, raw in by_id.items():
-        existing = session.get(ScrapedAd, ad_id)
+        existing = existing_by_id.get(ad_id)
         if existing:
             existing.payload = raw
             existing.seen_at = now
