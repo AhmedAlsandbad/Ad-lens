@@ -94,8 +94,17 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
         return None
 
 
-def extract_text(html: str) -> tuple[str, str | None]:
-    soup = BeautifulSoup(html, "html.parser")
+def _soup(html: str | BeautifulSoup) -> BeautifulSoup:
+    return BeautifulSoup(html, "html.parser") if isinstance(html, (str, bytes)) else html
+
+
+def extract_text(html: str | BeautifulSoup) -> tuple[str, str | None]:
+    """Readable copy and the page title.
+
+    Accepts raw HTML or an already-parsed soup. A soup passed in is modified
+    (scripts and styles are removed), so read colours from it first.
+    """
+    soup = _soup(html)
     for tag in soup(["script", "style", "noscript", "svg", "iframe"]):
         tag.decompose()
 
@@ -114,7 +123,7 @@ def extract_text(html: str) -> tuple[str, str | None]:
     return _WHITESPACE.sub("\n\n", "\n".join(lines))[:MAX_TEXT_CHARS], title
 
 
-def extract_colors(html: str, limit: int = 6) -> list[str]:
+def extract_colors(html: str | BeautifulSoup, limit: int = 6) -> list[str]:
     """Pull the brand's own hex colours out of its stylesheets and style attributes.
 
     Read from the page rather than asked of the model: a colour palette is a
@@ -122,8 +131,10 @@ def extract_colors(html: str, limit: int = 6) -> list[str]:
     also why only colour-bearing contexts are scanned — over raw HTML,
     `href="#facade"` is six hex characters and would be reported as a brand
     colour that nobody chose.
+
+    Accepts raw HTML or an already-parsed soup; the soup is not modified.
     """
-    soup = BeautifulSoup(html, "html.parser")
+    soup = _soup(html)
 
     fragments: list[str] = [tag.get_text() for tag in soup.find_all("style")]
     for element in soup.find_all(True):
@@ -216,8 +227,11 @@ def read_page(url: str, source: str = "website") -> dict:
                     note=f"The page returned {response.status_code}.",
                 )
 
-            html = response.text
-            text, title = extract_text(html)
+            # Parse once. Colours first: extract_text strips <style> tags,
+            # which is exactly where most of the palette lives.
+            soup = BeautifulSoup(response.text, "html.parser")
+            colors = extract_colors(soup)
+            text, title = extract_text(soup)
             note = "" if text.strip() else "The page loaded but carried no readable text."
             return _result(
                 source,
@@ -225,7 +239,7 @@ def read_page(url: str, source: str = "website") -> dict:
                 url=url,
                 text=text,
                 title=title,
-                colors=extract_colors(html),
+                colors=colors,
                 blocked=not text.strip(),
                 note=note,
             )

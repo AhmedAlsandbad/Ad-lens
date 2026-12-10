@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import unquote
 
 import httpx
@@ -142,12 +143,40 @@ def collect_creative_blocks(ad: dict, limit: int = MAX_IMAGES_PER_AD) -> list[di
         if candidate and candidate not in urls:
             urls.append(candidate)
 
+    if limit <= 0 or not urls:
+        return []
+
+    # Fetched concurrently: each CDN request is mostly waiting, and doing four
+    # in a row added up to a minute of dead time before the model call even
+    # started. httpx.Client is safe to share across threads; its pool locks.
+    #
+    # Work in rounds of exactly as many URLs as are still needed, so the
+    # common case (every image loads) downloads `limit` files and no more, and
+    # a failure only costs one extra round for the shortfall. Results are kept
+    # in URL order, so the outcome is the same as a sequential scan: the first
+    # `limit` creatives that load.
     blocks: list[dict] = []
-    with httpx.Client(timeout=httpx.Timeout(10.0, read=25.0), follow_redirects=True) as client:
-        for url in urls:
-            if len(blocks) >= limit:
+    remaining = iter(urls)
+    with (
+        httpx.Client(timeout=httpx.Timeout(10.0, read=25.0), follow_redirects=True) as client,
+        ThreadPoolExecutor(max_workers=MAX_IMAGES_PER_AD) as pool,
+    ):
+        while len(blocks) < limit:
+            batch = [url for _, url in zip(range(limit - len(blocks)), remaining, strict=False)]
+            if not batch:
                 break
-            block = fetch_image_block(url, client=client)
-            if block:
-                blocks.append(block)
-    return blocks
+            for block in pool.map(lambda url: _safe_fetch(url, client), batch):
+                if block:
+                    blocks.append(block)
+    return blocks[:limit]
+
+
+def _safe_fetch(url: str, client: httpx.Client) -> dict | None:
+    """fetch_image_block already swallows network errors; this catches the rest.
+
+    A bug in one worker must not take the other creatives down with it.
+    """
+    try:
+        return fetch_image_block(url, client=client)
+    except Exception:  # noqa: BLE001
+        return None

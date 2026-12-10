@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
@@ -67,6 +68,25 @@ async def extract_document(file: UploadFile = File(...)) -> dict:
     return read_document(file.filename or "", raw)
 
 
+def _read_remote_sources(website_url: str, instagram_url: str) -> list[dict]:
+    """Read the website and Instagram at the same time, results in that order.
+
+    Each read is network-bound and can take tens of seconds (timeouts, a
+    honoured Retry-After); in sequence the waits added up. Both readers never
+    raise, so one failing cannot affect the other.
+    """
+    jobs = []
+    if website_url:
+        jobs.append(lambda: read_page(website_url, source="website"))
+    if instagram_url:
+        jobs.append(lambda: read_instagram(instagram_url))
+    if len(jobs) < 2:
+        return [job() for job in jobs]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(job) for job in jobs]
+        return [future.result() for future in futures]
+
+
 @router.post("/build")
 def build(payload: dict = Body(...), session: Session = Depends(get_session)) -> dict:
     """Derive the voice profile and save it.
@@ -80,11 +100,7 @@ def build(payload: dict = Body(...), session: Session = Depends(get_session)) ->
     tiktok_url = (payload.get("tiktok_url") or "").strip()
     document_text = (payload.get("document_text") or "").strip()
 
-    sources: list[dict] = []
-    if website_url:
-        sources.append(read_page(website_url, source="website"))
-    if instagram_url:
-        sources.append(read_instagram(instagram_url))
+    sources: list[dict] = _read_remote_sources(website_url, instagram_url)
     if document_text:
         sources.append(
             {

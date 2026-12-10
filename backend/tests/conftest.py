@@ -21,6 +21,15 @@ from sqlmodel import Session, SQLModel  # noqa: E402
 from app import db as db_module  # noqa: E402
 from app.db import _make_engine, get_session  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services.search import clear_search_cache  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _fresh_search_cache():
+    """The scrape cache is module-level; never let one test's hit leak into another."""
+    clear_search_cache()
+    yield
+    clear_search_cache()
 
 
 @pytest.fixture
