@@ -105,6 +105,14 @@ than pretending it saw them.
 Scrape depth is always an explicit choice, and **no search ever runs on page
 load**. Nothing is spent without a click.
 
+Optional hard caps: set `APIFY_DAILY_BUDGET_USD`, `APIFY_MONTHLY_BUDGET_USD`,
+`LLM_DAILY_BUDGET_USD` or `LLM_MONTHLY_BUDGET_USD` in `.env` (empty = unlimited).
+A search or AI call that would cross one is refused before it runs (HTTP 402,
+with the cap named in the message). Every paid action is logged with an
+estimated cost; the header shows today's spend, and `GET /api/spend` returns
+today and this month by kind. AI prices live in `backend/app/pricing.py` and
+can be overridden with `LLM_PRICES_JSON`.
+
 ---
 
 ## Why a scraper and not Meta's API

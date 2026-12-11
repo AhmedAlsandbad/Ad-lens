@@ -6,6 +6,12 @@ export class ApiError extends Error {
   }
 }
 
+// Fired after any call that may have spent money, so the header's spend card
+// refreshes at once instead of on its next minute tick.
+export const SPEND_EVENT = "adlens:spend";
+const paid = (promise) =>
+  promise.finally(() => window.dispatchEvent(new Event(SPEND_EVENT)));
+
 async function request(path, options = {}) {
   let response;
   try {
@@ -48,9 +54,9 @@ const json = (body) => ({
 export const api = {
   health: () => request("/health"),
 
-  searchAds: (params, signal) => request(`/api/ads/search?${qs(params)}`, { signal }),
+  searchAds: (params, signal) => paid(request(`/api/ads/search?${qs(params)}`, { signal })),
   analyzeAd: (id, refresh = false) =>
-    request(`/api/ads/${encodeURIComponent(id)}/analyze?${qs({ refresh })}`),
+    paid(request(`/api/ads/${encodeURIComponent(id)}/analyze?${qs({ refresh })}`)),
   saveAd: (id, tags = []) =>
     request(`/api/ads/${encodeURIComponent(id)}/save?${qs({ tags: tags.join(",") })}`, {
       method: "POST",
@@ -58,6 +64,7 @@ export const api = {
 
   swipe: (params = {}) => request(`/api/swipe/?${qs(params)}`),
   swipeTags: () => request("/api/swipe/tags"),
+  spend: () => request("/api/spend"),
   setTags: (id, tags) =>
     request(`/api/swipe/${id}/tags`, {
       method: "PATCH",
@@ -80,7 +87,7 @@ export const api = {
     form.append("file", file);
     return request("/api/brand/extract/document", { method: "POST", body: form });
   },
-  buildBrand: (payload) => request("/api/brand/build", json(payload)),
+  buildBrand: (payload) => paid(request("/api/brand/build", json(payload))),
   saveBrand: (payload) =>
     request("/api/brand/", {
       method: "PUT",
@@ -88,8 +95,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  generateHooks: (payload) => request("/api/generate/hooks", json(payload)),
-  generateScript: (payload) => request("/api/generate/script", json(payload)),
+  generateHooks: (payload) => paid(request("/api/generate/hooks", json(payload))),
+  generateScript: (payload) => paid(request("/api/generate/script", json(payload))),
   listScripts: () => request("/api/generate/scripts"),
   getScript: (id) => request(`/api/generate/scripts/${id}`),
 };
