@@ -17,10 +17,17 @@ import json
 import os
 
 # Anthropic (paid).
+# Base input/output list prices, USD per million tokens, from
+# https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-11).
+# Matching is longest-prefix first, so "claude-opus-5-5" is not priced as "claude-opus-5".
 _ANTHROPIC: dict[str, tuple[float, float]] = {
+    "claude-fable-5-2": (8.0, 40.0),
+    "claude-opus-5-5": (4.0, 20.0),
+    "claude-sonnet-5-5": (2.0, 10.0),
+    "claude-haiku-5-5": (0.10, 0.50),  # prompts up to 100K tokens
     "claude-opus-5": (5.0, 25.0),
-    "claude-sonnet-5": (3.0, 15.0),
-    "claude-haiku-5": (1.0, 5.0),
+    "claude-sonnet-5": (2.0, 10.0),
+    "claude-haiku-5": (1.0, 5.0),  # not re-verified; override with LLM_PRICES_JSON if needed
 }
 
 UNKNOWN_MODEL_PRICE: tuple[float, float] = (5.0, 25.0)
@@ -53,9 +60,9 @@ def price_for(provider: str, model: str) -> tuple[float, float]:
     if model in _ANTHROPIC:
         return _ANTHROPIC[model]
     # Dated or suffixed ids ("claude-opus-5-20261101") match their family.
-    for name, price in _ANTHROPIC.items():
+    for name in sorted(_ANTHROPIC, key=len, reverse=True):
         if model.startswith(name):
-            return price
+            return _ANTHROPIC[name]
     return UNKNOWN_MODEL_PRICE
 
 
