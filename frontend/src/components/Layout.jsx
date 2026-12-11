@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import ErrorBoundary from "./ErrorBoundary";
+import SpendCard from "./SpendCard";
 
 const NAV = [
   { to: "/", label: "Search", end: true },
@@ -23,6 +24,8 @@ export default function Layout() {
               longevity as a performance proxy
             </span>
           </NavLink>
+
+          <SpendCard refreshKey={pathname} />
 
           <nav className="-mx-1 flex gap-1 overflow-x-auto">
             {NAV.map((item) => (

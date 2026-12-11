@@ -15,6 +15,7 @@ from ..models import ScrapedAd
 from .apify import ScraperError, clamp_depth, estimated_cost, fetch_ads, load_sample_items
 from .normalize import extract_total, normalize_ad
 from .relevance import score_ad, sort_ads
+from .spend import ensure_budget, record
 
 # SQLite caps bound parameters per statement (999 on older builds).
 _IN_CHUNK = 500
@@ -161,7 +162,17 @@ def run_search(
             raw_items = hit
             cached = True
         else:
+            # Only a real scrape is checked and logged; a cache hit costs nothing.
+            ensure_budget("apify", estimated_cost(depth))
             raw_items = fetch_ads(q, country=country, status=status, media_type=media, limit=depth)
+            record(
+                "apify",
+                provider="apify",
+                model=settings.apify_actor,
+                units=len(raw_items),
+                est_cost_usd=estimated_cost(depth),
+                ref=f"q={q!r} country={country} status={status} media={media} depth={depth}",
+            )
             # An empty result is more often a transient scraper hiccup than a
             # real answer; don't pin it for 45 minutes.
             if raw_items:

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from . import __version__
 from .config import settings
 from .db import init_db
-from .routers import ads, brand, generate, swipe
+from .routers import ads, brand, generate, spend, swipe
+from .services.spend import BudgetExceeded
 
 
 @asynccontextmanager
@@ -39,6 +41,13 @@ app.include_router(ads.router)
 app.include_router(swipe.router)
 app.include_router(brand.router)
 app.include_router(generate.router)
+app.include_router(spend.router)
+
+
+@app.exception_handler(BudgetExceeded)
+async def budget_exceeded(request: Request, exc: BudgetExceeded) -> JSONResponse:
+    """402 Payment Required: a spending cap stopped a paid action before it ran."""
+    return JSONResponse(status_code=402, content={"detail": str(exc), "code": "budget_exceeded"})
 
 
 @app.get("/health")

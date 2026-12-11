@@ -24,6 +24,17 @@ def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
 
 
+def _budget(name: str) -> float | None:
+    raw = _env(name)
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
 class Settings:
     """Read straight from the environment on every access.
 
@@ -99,6 +110,23 @@ class Settings:
             "http://localhost:4173",
             "http://127.0.0.1:4173",
         ]
+
+    # Spending caps. Empty (or unparsable) = unlimited. Enforced in services/spend.py.
+    @property
+    def apify_daily_budget_usd(self) -> float | None:
+        return _budget("APIFY_DAILY_BUDGET_USD")
+
+    @property
+    def apify_monthly_budget_usd(self) -> float | None:
+        return _budget("APIFY_MONTHLY_BUDGET_USD")
+
+    @property
+    def llm_daily_budget_usd(self) -> float | None:
+        return _budget("LLM_DAILY_BUDGET_USD")
+
+    @property
+    def llm_monthly_budget_usd(self) -> float | None:
+        return _budget("LLM_MONTHLY_BUDGET_USD")
 
     @property
     def has_scraper(self) -> bool:

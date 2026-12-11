@@ -1,4 +1,4 @@
-"""The five tables.
+"""The tables.
 
 AdAnalysisCache and ScrapedAd are load-bearing, not conveniences:
 
@@ -92,3 +92,22 @@ class GeneratedScript(SQLModel, table=True):
     script: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))
     source_ad_id: str | None = None
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class SpendLog(SQLModel, table=True):
+    """One paid (or free-but-metered) action: a scrape or a model call.
+
+    est_cost_usd is our estimate, not the provider's invoice. Cache hits are
+    never logged, because they cost nothing.
+    """
+
+    __tablename__ = "spend_log"
+
+    id: int | None = Field(default=None, primary_key=True)
+    ts: datetime = Field(default_factory=utcnow, index=True)
+    kind: str = Field(index=True)  # "apify" | "llm"
+    provider: str = Field(default="")
+    model: str = Field(default="")
+    units: int = Field(default=0)  # ads scraped, or input+output tokens
+    est_cost_usd: float = Field(default=0.0)
+    ref: str | None = Field(default=None, sa_column=Column(Text))

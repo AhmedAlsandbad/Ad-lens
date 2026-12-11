@@ -14,7 +14,9 @@ import threading
 import anthropic
 import httpx
 
+from .. import pricing
 from ..config import settings
+from . import spend
 
 # Thinking is on by default on the current models, and max_tokens caps
 # thinking *plus* the response text together — so this budget has to cover
@@ -121,12 +123,49 @@ def call_model(
     on a local Ollama instead — the rest of the app never knows which.
     """
     provider = settings.ai_provider
+    # Refuse before paying if the input alone would cross a cap. Output size
+    # is unknown until the answer arrives, so it is logged, not predicted.
+    spend.ensure_budget("llm", _estimate_input_cost(provider, system, content))
     if provider == "gemini":
         return _call_gemini(system=system, content=content, schema=schema, max_tokens=max_tokens)
     if provider == "ollama":
         return _call_ollama(system=system, content=content, schema=schema)
     return _call_anthropic(
         system=system, content=content, schema=schema, max_tokens=max_tokens, effort=effort
+    )
+
+
+def _model_for(provider: str) -> str:
+    if provider == "gemini":
+        return settings.gemini_model
+    if provider == "ollama":
+        return settings.ollama_model
+    return settings.anthropic_model
+
+
+def _estimate_input_cost(provider: str, system: str, content: list[dict] | str) -> float:
+    """Cheap pre-call estimate: ~4 characters per token, a flat cost per image."""
+    tokens = len(system) // 4
+    for block in _blocks(content):
+        if block.get("type") == "text":
+            tokens += len(block.get("text") or "") // 4
+        elif block.get("type") == "image":
+            tokens += pricing.IMAGE_TOKENS_ESTIMATE
+    return pricing.cost_usd(provider, _model_for(provider), tokens, 0)
+
+
+def _record_usage(provider: str, input_tokens: int | None, output_tokens: int | None) -> None:
+    """Log one call. Providers that report no usage are logged with zero tokens."""
+    tokens_in = int(input_tokens or 0)
+    tokens_out = int(output_tokens or 0)
+    model = _model_for(provider)
+    spend.record(
+        "llm",
+        provider=provider,
+        model=model,
+        units=tokens_in + tokens_out,
+        est_cost_usd=pricing.cost_usd(provider, model, tokens_in, tokens_out),
+        ref=f"in={tokens_in} out={tokens_out}",
     )
 
 
@@ -150,6 +189,14 @@ def _call_anthropic(
         raise AIError(f"Anthropic returned {exc.status_code}: {exc.message}") from exc
     except anthropic.APIConnectionError as exc:
         raise AIError("Could not reach the Anthropic API.") from exc
+
+    # Logged before any refusal/truncation check: those answers are billed too.
+    usage = getattr(response, "usage", None)
+    _record_usage(
+        "anthropic",
+        getattr(usage, "input_tokens", 0) if usage is not None else 0,
+        getattr(usage, "output_tokens", 0) if usage is not None else 0,
+    )
 
     if response.stop_reason == "refusal":
         raise AIError("The model declined to analyse this content.")
@@ -239,6 +286,8 @@ def _call_gemini(*, system: str, content: list[dict] | str, schema: dict, max_to
         raise AIError(f"Gemini returned {response.status_code}: {response.text[:300]}")
 
     body = response.json()
+    usage = body.get("usageMetadata") or {}
+    _record_usage("gemini", usage.get("promptTokenCount"), usage.get("candidatesTokenCount"))
     candidates = body.get("candidates") or []
     if not candidates:
         # A blocked prompt comes back with no candidate at all.
@@ -316,7 +365,9 @@ def _call_ollama(*, system: str, content: list[dict] | str, schema: dict) -> dic
     if response.status_code >= 400:
         raise AIError(f"Ollama returned {response.status_code}: {response.text[:300]}")
 
-    return _parse((response.json().get("message") or {}).get("content", ""))
+    body = response.json()
+    _record_usage("ollama", body.get("prompt_eval_count"), body.get("eval_count"))
+    return _parse((body.get("message") or {}).get("content", ""))
 
 
 # --------------------------------------------------------------------------
