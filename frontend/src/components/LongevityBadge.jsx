@@ -16,7 +16,7 @@ export default function LongevityBadge({ days, className = "" }) {
     <span
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs
         font-mono ${TONE_CLASSES[tier.tone]} ${className}`}
-      title={tier.meaning}
+      title={`${tier.label} · ${tier.meaning}\n${tier.labelAr} · ${tier.meaningAr}`}
     >
       <span className="tnum font-medium">{formatCount(days)}</span>
       <span className="opacity-70">days running</span>
@@ -35,7 +35,12 @@ export function LongevityLegend({ className = "" }) {
           >
             {tier.label}
           </span>
-          <span className="text-sm text-text-secondary">{tier.meaning}</span>
+          <span className="text-sm text-text-secondary">
+            {tier.meaning}
+            <span dir="rtl" lang="ar" className="mt-0.5 block">
+              {tier.labelAr} · {tier.meaningAr}
+            </span>
+          </span>
         </li>
       ))}
     </ul>
