@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -17,6 +18,8 @@ from .relevance import score_ad, sort_ads
 
 # SQLite caps bound parameters per statement (999 on older builds).
 _IN_CHUNK = 500
+
+log = logging.getLogger("adlens.search")
 
 OFFLINE_NOTE = (
     "No APIFY_TOKEN set, so these are bundled sample ads with synthetic creatives, "
@@ -198,6 +201,21 @@ def run_search(
 
     total_available, total_capped = extract_total(kept_raw)
 
+    # scrapeAdDetails=false: creative URLs come only from the listing snapshot.
+    # Count ads that arrived without any, so a change on Meta's or the actor's
+    # side shows up in the response and the log rather than as quietly
+    # text-only analyses.
+    without_creatives = sum(
+        1 for ad in ordered if not ad.get("image_urls") and not ad.get("video_preview_image")
+    )
+    if source == "apify" and without_creatives:
+        log.warning(
+            "%d of %d scraped ads carry no image or video URL (scrapeAdDetails=false); "
+            "their analyses will be text-only.",
+            without_creatives,
+            len(ordered),
+        )
+
     return {
         "ads": ordered,
         "source": source,
@@ -206,6 +224,7 @@ def run_search(
         "limit": depth,
         "total_available": total_available,
         "total_capped": total_capped,
+        "ads_without_creatives": without_creatives,
         # A cache hit cost nothing; the figure reports what this request spent.
         "estimated_cost_usd": estimated_cost(depth) if source == "apify" and not cached else 0.0,
         "cached": cached,

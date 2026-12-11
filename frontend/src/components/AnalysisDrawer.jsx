@@ -102,6 +102,22 @@ export default function AnalysisDrawer({ open, onClose, ad, result, loading, err
                 <LongevityBadge days={ad?.days_running ?? analysis.days_running} />
               </div>
 
+              {/* Older cached analyses predate text_only; fall back to the count. */}
+              {(analysis.text_only ?? analysis.images_analysed === 0) && (
+                <p
+                  role="note"
+                  className="rounded-md border border-amber/30 bg-amber/5 p-3 text-xs leading-relaxed text-amber"
+                >
+                  Text-only analysis: the model saw the ad copy but no image or video frame.{" "}
+                  {analysis.text_only_reason === "no_creative_urls"
+                    ? "The scrape returned no creative URLs for this ad."
+                    : analysis.text_only_reason === "fetch_failed"
+                      ? "Its creative URLs could not be downloaded (often an expired CDN link) — re-run the search, then analyse again."
+                      : "No creative could be fetched."}{" "}
+                  Judge the visual hook yourself.
+                </p>
+              )}
+
               {analysis.hook_line && (
                 <section className="rounded-md border border-green/25 bg-green/5 p-4">
                   <h3 className="label mb-2">The hook, verbatim</h3>

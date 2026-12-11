@@ -416,6 +416,28 @@ def build_analysis_prompt(ad: dict, images_attached: int) -> str:
     return "\n".join(lines)
 
 
+def count_creatives(ad: dict) -> int:
+    """Distinct creative URLs the scrape offered (the poster is often images[0])."""
+    urls = {*(ad.get("image_urls") or [])}
+    if ad.get("video_preview_image"):
+        urls.add(ad["video_preview_image"])
+    return len(urls)
+
+
+def text_only_status(available: int, analysed: int) -> dict:
+    """Say plainly when the model saw no creative, and why.
+
+    The actor runs with scrapeAdDetails=false (cheaper). Creative URLs then
+    come only from the search listing's snapshot; if Meta or the actor ever
+    stops including them there, every analysis would quietly become
+    text-only. This makes that visible instead of silent.
+    """
+    if analysed > 0:
+        return {"text_only": False, "text_only_reason": None}
+    reason = "no_creative_urls" if available == 0 else "fetch_failed"
+    return {"text_only": True, "text_only_reason": reason}
+
+
 def analyze_ad(ad: dict, image_blocks: list[dict] | None = None) -> dict:
     """Analyse one ad. Returns the structured critique plus provenance."""
     image_blocks = image_blocks or []
@@ -432,9 +454,8 @@ def analyze_ad(ad: dict, image_blocks: list[dict] | None = None) -> dict:
     # Count the images that actually reached the model, not the URLs offered —
     # otherwise the "text-only analysis" disclosure in the UI would be a lie.
     analysis["images_analysed"] = len(image_blocks)
-    analysis["creatives_available"] = len(ad.get("image_urls") or []) + (
-        1 if ad.get("video_preview_image") else 0
-    )
+    analysis["creatives_available"] = count_creatives(ad)
+    analysis.update(text_only_status(analysis["creatives_available"], len(image_blocks)))
     analysis["language"] = "ar" if is_arabic(ad.get("body")) else "en"
     analysis["days_running"] = ad.get("days_running")
     analysis["model"] = settings.ai_model
